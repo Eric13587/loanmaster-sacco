@@ -17,6 +17,7 @@ try {
     await page.goto(pathToFileURL(file).href);
     const capture=async(name)=>{
       await page.evaluate(()=>document.fonts.ready);
+      await page.evaluate(()=>Promise.all(document.getAnimations().map(a=>a.finished)));
       const stats=await page.evaluate(()=>({
         width:innerWidth, content:document.documentElement.scrollWidth,
         small:[...document.querySelectorAll("button,input,select")].filter(b=>b.offsetHeight&&Math.min(b.offsetHeight,b.offsetWidth)<44).length
@@ -25,11 +26,7 @@ try {
       assert.ok(stats.content<=stats.width+1);
       assert.equal(stats.small,0);
       if(width===390 || (width===320 && name==="home")) {
-        const bytes=await page.screenshot({type:"jpeg",quality:74,path:"build/screens/"+name+width+".jpg"});
-        // A compact preview for review in environments with text-only CI output.
-        if (width===390 && ["home","welcome","loans","activity","savings","receipt","dark"].includes(name)) {
-          for (const chunk of bytes.toString("base64").match(/.{1,6000}/g)) console.log("DEMO-"+name+" "+chunk);
-        }
+        await page.screenshot({type:"jpeg",quality:88,path:"build/screens/"+name+width+".jpg"});
       }
     };
     const tap=async go=>page.locator("[data-go="+go+"]").first().click();
@@ -72,7 +69,14 @@ try {
     await page.getByText("Hello, Zuri",{exact:false}).waitFor();await capture("dark");
     assert.doesNotMatch(await page.locator("main").innerHTML(),/Amani|Kamau|185,000|L-001/);
     await tap("loans");await page.getByText("No active loans.",{exact:true}).waitFor();
+    await page.evaluate(()=>{document.documentElement.style.fontSize="21px";});
+    await tap("home");await capture("large-home");
+    await tap("christmas");await capture("large-christmas");
+    await tap("home");await tap("benevolent");await capture("large-benevolent");
+    await tap("activity");await capture("large-activity");
+    await tap("statement");await capture("large-statement");
     await tap("account");await tap("logout");
+    assert.doesNotMatch(await page.locator("#app").innerText(),/Amani|Zuri|9,500.25|185,000/);
     await page.close();
   }
   assert.deepEqual(errors,[]);

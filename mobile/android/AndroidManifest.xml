@@ -4,7 +4,7 @@
     <uses-permission android:name="android.permission.INTERNET"/>
     <application android:label="LoanMaster" android:icon="@drawable/icon"
         android:theme="@android:style/Theme.Material.Light.NoActionBar"
-        android:allowBackup="false" android:usesCleartextTraffic="false">
+        android:enableOnBackInvokedCallback="true" android:allowBackup="false" android:usesCleartextTraffic="false">
         <activity android:name="ke.kabete.loanmaster.MainActivity" android:exported="true"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>

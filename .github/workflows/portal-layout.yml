@@ -2,7 +2,7 @@ name: Portal layout
 on:
   push:
     branches: [feature/member-portal]
-    paths: ['mobile/web/**', 'mobile/tests/layout.mjs', '.github/workflows/portal-layout.yml']
+    paths: ['mobile/web/**', 'mobile/tests/layout.mjs', 'mobile/tests/access.mjs', 'mobile/build.mjs', 'mobile/offline.mjs', '.github/workflows/portal-layout.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -20,6 +20,7 @@ jobs:
           node-version: '22'
       - run: npm install --no-save --no-audit --no-fund playwright-core@1.57.0
       - run: node build.mjs && node offline.mjs && node tests/layout.mjs
+      - run: node tests/access.mjs
       - uses: actions/upload-artifact@v7
         if: always()
         with:

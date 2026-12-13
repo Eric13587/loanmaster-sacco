@@ -36,7 +36,8 @@ small{display:block;line-height:1.4}
 strong,b{font-weight:680}
 .i{flex:none;width:21px;height:21px;fill:none;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round;stroke-width:1.85}
 .shell,.welcome{width:100%;margin:0 auto;max-width:600px;padding:0 19px;padding-top:env(safe-area-inset-top)}
-.shell{padding-bottom:calc(98px + env(safe-area-inset-bottom))}
+.shell{padding-bottom:calc(7.4rem + env(safe-area-inset-bottom))}
+html{scroll-padding-bottom:calc(7rem + env(safe-area-inset-bottom))}
 header,.title,.heading,.between,.pair,.asof,.tools,.actions,.helper,.brand,.row,.chip,.tag,.delta,.delta b,.ranges,.search{display:flex;align-items:center}
 header,.heading,.between,.pair,.actions{justify-content:space-between}
 header{min-height:74px;gap:10px;padding:10px 0}
@@ -77,7 +78,7 @@ header{min-height:74px;gap:10px;padding:10px 0}
 .row:only-child{border-radius:18px}
 .grow{flex:1;min-width:0;line-height:1.32}
 .grow small{margin-top:3px;font-size:.78rem}
-.row strong{flex:0 1 auto;max-width:43%;text-align:right;letter-spacing:-.018em}
+.row strong{flex:0 1 auto;max-width:45%;text-align:right;letter-spacing:-.018em}
 .chip{border-radius:13px;width:40px;height:40px;justify-content:center;flex:none;color:var(--brand);background:var(--mint)}
 .chip.loans{background:var(--lilac);color:var(--purple)}
 .chip.benevolent{background:var(--rose);color:var(--danger)}
@@ -96,7 +97,12 @@ header{min-height:74px;gap:10px;padding:10px 0}
 .delta b{background:#74fada23;color:#9bfadf;padding:4px 8px;gap:3px;border-radius:20px}
 .delta b .i{width:15px;height:15px;stroke-width:2.35}
 .chart{display:block;width:100%;height:61px;margin-top:9px}
-.axis{display:flex;justify-content:space-between;color:#cee3ed;font-size:.73rem;font-weight:500;margin-top:2px}
+.axis{display:flex;padding:0 3%;text-align:center;color:#cee3ed;font-size:.73rem;font-weight:500;margin-top:2px}
+.axis span{flex:1;white-space:nowrap;min-width:0}
+.axis span:first-child,.axis span:last-child{flex:.5}
+.axis span:first-child{text-align:left;transform:translateX(-8px)}
+.axis span:last-child{text-align:right;transform:translateX(8px)}
+.axis span:only-child{text-align:center;transform:none}
 .due{background:var(--mint);color:var(--ink);border-radius:17px;margin-top:12px}
 .due .chip{color:#fff;background:#03796d}
 .due small,.due>.i{color:var(--brand)}
@@ -151,7 +157,7 @@ form .link{width:100%;margin-top:5px}
 .password button{position:absolute;bottom:2px;right:3px}
 nav{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));position:fixed;z-index:5;left:0;right:0;bottom:0;margin:auto;
   background:var(--surface);padding:6px 4px calc(6px + env(safe-area-inset-bottom));border-top:1px solid var(--line);box-shadow:0 -3px 15px #14325305}
-nav button{flex-direction:column;color:var(--muted);font-size:.69rem;font-weight:580;gap:3px;min-height:55px}
+nav button{padding:0 1px;flex-direction:column;color:var(--muted);font-size:.69rem;font-weight:580;gap:3px;min-height:55px}
 nav span{display:grid;place-items:center;min-height:31px;width:50px;max-width:100%;border-radius:18px}
 nav [aria-current]{color:var(--brand);font-weight:750}
 nav [aria-current] span{background:var(--mint)}
@@ -181,11 +187,13 @@ td:last-child,th:last-child{text-align:right;width:30%;font-weight:620}
   #statement{padding:11px}
   .filters{gap:7px}
   select{font-size:.8rem;padding:7px}
-  .search input{font-size:.83rem}
+  .search input{font-size:.88rem}
+  .brand small{letter-spacing:0}
+  .row strong{font-size:.83rem}
 }
 @media(min-width:650px){
   nav{max-width:570px;bottom:14px;border:1px solid var(--line);border-radius:24px;padding:6px;box-shadow:0 4px 24px #092c4821}
-  .shell{padding-bottom:120px}
+  .shell{padding-bottom:max(120px,8rem)}
 }
 @media(min-width:740px){
   .shell:has(.columns){max-width:980px}
@@ -202,8 +210,8 @@ td:last-child,th:last-child{text-align:right;width:30%;font-weight:620}
 }
 @media(prefers-reduced-motion:no-preference){
   button{transition:opacity .14s ease,background-color .16s ease}
-  .page,.welcomeBody{animation:appear .16s ease-out}
-  @keyframes appear{from{transform:translateY(3px);opacity:.85}}
+  .welcomeBody,.receipt{animation:appear .16s ease-out}
+  @keyframes appear{from{transform:translateY(3px);opacity:.9}}
 }
 @media print{
   @page{margin:14mm}

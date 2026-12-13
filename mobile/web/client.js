@@ -2,6 +2,22 @@
 // The only writable member operation is making ONE pending registration.
 const accounts = ["savings","loans","christmas","benevolent"];
 const integer = v => Number.isSafeInteger(v);
+const loanTypes=["Loan Issued","Loan Top-Up","Repayment","Interest Charged","Loan Settled","Loan Restructure"];
+function validPosting(e) {
+  if(e.account==="loans") return loanTypes.includes(e.type) && typeof e.ref==="string" && !!e.ref.trim();
+  const credit=e.account==="benevolent"?"Contribution":"Deposit";
+  return e.ref===undefined && (e.type==="Withdrawal"?e.amount<=0:
+    (e.type===credit || e.type==="Interest") && e.amount>=0);
+}
+// Guard aggregate arithmetic too. A set of safe integers can still overflow
+// when deriving openings, monthly totals or same-day instalments.
+function safeTotals(s) {
+  const bound={savings:Math.abs(s.savings),christmas:Math.abs(s.christmas),
+    benevolent:Math.abs(s.benevolent),loans:0};
+  for(const e of s.entries) bound[e.account]+=Math.abs(e.amount);
+  const due=s.loans.reduce((total,l)=>total+Math.abs(l.instalment),0);
+  return Object.values(bound).every(integer) && integer(due) && integer(s.gross-s.net);
+}
 function validDay(s) {
   if (typeof s !== "string" || !/^\d{4}-\d\d-\d\d$/.test(s)) return false;
   const stamp = Date.parse(s);
@@ -11,14 +27,14 @@ export function checkSnapshot(s) {
   if (!s || s.version !== 1 || typeof s.name !== "string" || !s.name.trim() ||
     !validDay(s.from) || !validDay(s.through) || s.from > s.through ||
     ![s.net,s.gross,s.savings,s.benevolent,s.christmas].every(integer) ||
-    !Array.isArray(s.loans) || !s.loans.every(l => l && typeof l.ref === "string" &&
-      integer(l.instalment) && (l.due===null || validDay(l.due)) && typeof l.paused==="boolean") ||
+    !Array.isArray(s.loans) || !s.loans.every(l => l && typeof l.ref === "string" && !!l.ref.trim() &&
+      integer(l.instalment) && l.instalment>=0 && (l.due===null || validDay(l.due)) && typeof l.paused==="boolean") ||
     !Array.isArray(s.entries) || !s.entries.every(e => e && accounts.includes(e.account) &&
       validDay(e.date) && e.date >= s.from && e.date <= s.through && integer(e.amount) &&
-      typeof e.type === "string" && (e.account!=="loans" || typeof e.ref==="string"))) {
+      validPosting(e)) || !safeTotals(s)) {
     throw new Error("This statement is incomplete. Please ask the office to publish it again.");
   }
-  return s;
+  return {...s,entries:s.entries.slice().sort((a,b)=>b.date.localeCompare(a.date))};
 }
 
 async function request(url, options={}) {

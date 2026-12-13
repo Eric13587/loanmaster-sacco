@@ -68,7 +68,9 @@ for(const event of ["pointerdown","keydown","scroll"]) document.addEventListener
 // Only a navigation marker goes into browser history. Search text, identity,
 // selection and scroll position live in memory and are dropped on sign-out.
 function pushMarker() {
-  if(!android && window.history) window.history.pushState({portal:true},"");
+  if(!android && window.history && !window.history.state?.portal) {
+    window.history.pushState({portal:true},"");
+  }
 }
 function navigate(page,changes={},nested=false) {
   if(nested) {
@@ -103,7 +105,9 @@ function back() {
   if(state.page!=="home") {navigate("home");return true;}
   return false;
 }
-window.addEventListener("popstate",back);
+window.addEventListener("popstate",()=>{
+  if(back() && (state.page!=="home" || trail.length)) pushMarker();
+});
 if(android) window.portalBack=back;
 
 async function run(operation) {
@@ -119,8 +123,12 @@ async function run(operation) {
   try {
     const result=await operation();
     if(ticket!==epoch) return;
-    if(result.session) started=lastUse=Date.now();
+    if(result.session && result.session!==state.session) started=lastUse=Date.now();
     state={...state,error:false,notice:"",...result};
+    if(live() && document.hidden) {
+      if(!background) background=Date.now();
+      document.body.classList.add("away");
+    }
     render();
   } catch(error) {
     if(ticket!==epoch) return;
@@ -221,7 +229,7 @@ app.addEventListener("click",event=>{
   if(state.demo&&(go==="demo"||go==="switch")) {
     const member=go==="demo"?0:1-state.member;
     const {theme,hide}=state;
-    leave();
+    trail.length=0;
     return run(async()=>({...blank(),theme,hide,demo:true,...await sample(member)}));
   }
   if(go==="refresh"&&(live()||state.snapshot)) return reload();
@@ -231,7 +239,13 @@ app.addEventListener("click",event=>{
     else window.print();
     return;
   }
-  if(go==="range") {state.range=Number(action.size);return render(false);}
+  if(go==="range") {
+    const expanded=app.querySelector("details")?.open;
+    state.range=Number(action.size);
+    render(false);
+    if(expanded) app.querySelector("details").open=true;
+    return;
+  }
   if(go==="clear") {Object.assign(state,defaults());return render(false);}
   if(go==="order") {state.order=state.order==="old"?"new":"old";state.limit=12;return render(false);}
   if(go==="more") {

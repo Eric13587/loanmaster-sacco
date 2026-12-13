@@ -128,7 +128,7 @@ function chart(points) {
     <path d="${d} L${lastX} 65 H${xy[0][0]} Z" fill="url(#wash)"/><path d="${d}" fill="none" stroke="#79f5d7" stroke-width="2.7" stroke-linejoin="round" stroke-linecap="round"/>
     <circle cx="${lastX}" cy="${lastY}" r="8" fill="#89f1dc" opacity=".25"/>
     ${xy.map(([x,y],i)=>`<circle cx="${x}" cy="${y}" r="${i===xy.length-1?4.2:2.8}" fill="#a4fbe8" stroke="#13515d" stroke-width="1.3"/>`).join("")}
-    </svg><div class="axis">${points.filter((p,i)=>points.length<=6||i===0||i===points.length-1||i%3===0).map(p=>`<span>${p.label}</span>`).join("")}</div></div>`;
+    </svg><div class="axis">${points.map((p,i)=>`<span>${points.length<=6||i===0||i===points.length-1||i%3===0?p.label:""}</span>`).join("")}</div></div>`;
 }
 function hero(label,amount,hide,extra="",go="") {
   const tag=go?"button":"div";
@@ -164,7 +164,7 @@ function nextRow(s,hide,asOf) {
 function home({snapshot:s,hide},asOf) {
   const key=s.through.slice(0,7);
   const {change}=fundTotals(s,"savings",key);
-  const delta=hide?'<div class="delta">Balances hidden</div>':`<div class="delta"><b>${change?icon(change>0?"up":"arrowdown"):""}${change===0?"No change":money(Math.abs(change))}</b> ${change===0?"":change>0?"added":"net decrease"} in ${month(key).split(" ")[0]}</div>${chart(series(s))}`;
+  const delta=hide?'<div class="delta">Balances hidden</div>':`<div class="delta"><b>${change?icon(change>0?"up":"arrowdown"):""}${change===0?"No change":money(Math.abs(change))}</b> ${change===0?"":change>0?"net increase":"net decrease"} in ${month(key).split(" ")[0]}</div>${chart(series(s))}`;
   return `<div class="columns"><div>
     ${hero("Savings balance",s.savings,hide,delta,"savings")}
     ${nextRow(s,hide,asOf)}
@@ -253,7 +253,7 @@ function activity(state) {
   const source=s.entries.filter(e=>!filter||e.account===filter);
   const types=[...new Set(source.map(e=>e.type))].sort().map(t=>[t,t]);
   const refs=[...new Set([...s.loans.map(l=>l.ref),...source.map(e=>e.ref).filter(Boolean)])].sort().map(ref=>[ref,ref]);
-  return `<div class="search">${icon("search")}<input name="query" aria-label="Search activity" type="search" maxlength="80" value="${esc(query)}" placeholder="${hide?"Search by type or date":"Search by type, date or loan reference"}" autocomplete="off" spellcheck="false"></div>
+  return `<div class="search">${icon("search")}<input inputmode="search" name="query" aria-label="Search activity" type="search" maxlength="80" value="${esc(query)}" placeholder="${hide?"Type or date":"Type, date or loan ref"}" autocomplete="off" spellcheck="false"></div>
     <div class="filters">
       ${choose("fund","Account",fundOptions,filter)}
       ${choose("period","Month",periodOptions(s),period)}
