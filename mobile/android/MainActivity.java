@@ -53,6 +53,9 @@ public final class MainActivity extends Activity {
             }
             @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest req) {
                 Uri uri = req.getUrl();
+                // loadDataWithBaseURL starts with a data: document. Let WebView
+                // read its embedded HTML and icon without a network request.
+                if (getPackageName().endsWith(".demo") && "data".equals(uri.getScheme())) return null;
                 if (!"https".equals(uri.getScheme())) return denied();
                 String host = uri.getAuthority();
                 if (("firestore.googleapis.com".equals(host) ||

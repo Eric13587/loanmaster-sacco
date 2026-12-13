@@ -9,6 +9,11 @@ Desktop loan, savings and fund management for SACCOs (savings and credit
 cooperatives). Written in Rust with egui and SQLite; runs fully offline with a
 single-file "journal" database that can live on a shared drive.
 
+The optional [member portal](mobile/README.md) provides a read-only Android
+and installable web app. Try the offline fictional account without a Firebase
+project. Live access requires explicit setup and publication by an authorised
+operator through Tools → Member portal.
+
 See the [migration notes](docs/rust-migration.md) for journal compatibility,
 validation, and workflow changes from 1.x. The Ledger Grid replaces the old
 mass operations. The general ledger and journal repair tools were removed.
