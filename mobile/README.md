@@ -2,9 +2,16 @@
 
 Members can review their savings, loans, Christmas savings, pooled welfare contributions and the last twelve calendar months of postings. They can print a statement or save it as a PDF. The Android app bundles the same interface as the installable web app. Neither edition can edit the journal.
 
+The [mobile review](REVIEW.md) lists 22 design changes, 26 functional fixes and steps to check each example account.
+
 ## Try the offline demo
 
-From the **Member portal** workflow, download the **LoanMaster-Demo** artifact. Open its HTML file in a current browser or install the APK on Android 8 or later with an up-to-date Android System WebView. Tap **Explore demo account**. This edition uses a fictional member, has no credentials and does not ask for Android internet permission. It runs without a Firebase project.
+From the **Member portal** workflow, download the **LoanMaster-Demo** artifact. Open its HTML file in a current browser or install the APK on Android 8 or later with an up-to-date Android System WebView. Tap **Explore demo account**. This edition uses two fictional members and runs without a Firebase project, credentials or the Android internet permission. To try the second account, choose **Account → Switch demo member**.
+
+- Open a savings or fund card to compare 3, 6 or 12 months. Expand the monthly figures for exact closing values.
+- Use **Activity** to find a posting by date, type or loan reference. Select a transaction for its effect and, where available, the end-of-day balance.
+- **Statement** lets you print or save a PDF for a single month, account or the full publication. Use the eye icon in the header to hide details before handing over your phone.
+- **Account → Appearance** follows the system or uses an explicit light or dark palette for this session.
 
 To build from a checkout on Linux, use Node 22.22 or newer. For the APK, also install JDK 21, Android SDK platform 36 and build tools 36.1.0. Set `ANDROID_HOME` to the SDK folder.
 
@@ -15,15 +22,16 @@ node offline.mjs
 node tests/portal.test.mjs
 bash android/build.sh
 adb install build/LoanMaster-Demo.apk
-adb shell am start -n ke.kabete.loanmaster.demo/ke.kabete.loanmaster.MainActivity
+adb shell am start -n ke.kabete.loanmaster.v2.demo/ke.kabete.loanmaster.MainActivity
 ```
 
-The demo uses a disposable signing key, so different builds cannot update one another in place. Keep the association's signing key out of this repository. The demo and release use separate package names.
+Demo 2 has a separate Android package so it can sit alongside the first demo. A fresh disposable signing key is used for each build, so separately built copies of Demo 2 cannot update one another in place. Keep the association's signing key out of this repository. The demo and release use separate package names.
 
-The sample comes from an in-memory journal in `crates/core/examples/portal_demo.rs`. To regenerate it, run this from the repository root.
+Both samples come from the same in-memory journal in `crates/core/examples/portal_demo.rs`. To regenerate them, run these commands from the repository root.
 
 ```sh
 cargo run --locked -p loanmaster-core --example portal_demo > mobile/web/demo.json
+cargo run --locked -p loanmaster-core --example portal_demo -- --second > mobile/web/second.json
 cargo test --workspace --locked
 cargo clippy --workspace --all-targets --locked -- -D warnings
 ```
@@ -68,6 +76,8 @@ Firestore checks the UID and verified email on each read. Members cannot list ac
 - The initial release does not take loan applications, move funds, send push notifications or perform automatic background synchronisation.
 
 ### Tests
+
+For Chrome checks, run the **Portal layout** workflow. It generates fictional screenshots at phone sizes, checks larger text and tablet layouts, saves a sample PDF and runs the sign-in UI with simulated responses. The browser tests never open a live project.
 
 `tests/portal.test.mjs` checks the fictional records, filters, privacy controls, sign-out, statement action and mocked Firebase calls. The GitHub workflow runs `tests/rules.mjs` against the Firestore emulator, checks two verified accounts against both emulators in `tests/member-flow.mjs`, and installs an instrumented demo on a fresh Android emulator. The distributed demo contains no instrumentation. Run the rules suite locally with JDK 21 and Node 22 from this folder.
 
