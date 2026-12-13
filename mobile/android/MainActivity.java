@@ -84,6 +84,10 @@ public final class MainActivity extends Activity {
             }
         });
         setContentView(web);
+        if (Build.VERSION.SDK_INT >= 33) {
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::portalBack);
+        }
         if (Build.VERSION.SDK_INT >= 30) {
             getWindow().getInsetsController().setSystemBarsAppearance(
                 android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS |
@@ -105,6 +109,12 @@ public final class MainActivity extends Activity {
             web.loadUrl("https://" + HOST + "/index.html");
         }
     }
+    private void portalBack() {
+        web.evaluateJavascript("typeof window.portalBack === 'function' && window.portalBack()", result -> {
+            if (!"true".equals(result) && !isFinishing() && !isDestroyed()) moveTaskToBack(true);
+        });
+    }
+    @Override public void onBackPressed() { portalBack(); }
     @Override protected void onDestroy() {
         web.stopLoading();
         web.destroy();

@@ -53,11 +53,19 @@ public final class PortalSmoke extends Instrumentation {
                 throw new AssertionError("Horizontal overflow");
             }
             SystemClock.sleep(3000);
+            tap("savings");expect("Opening balance");
+            tap("entry");expect("Balance at end of day");
+            js("window.portalBack()");
+            expect("Opening balance");
+            js("window.portalBack()");
+            expect("Hello, Amani");
             tap("loans");expect("57,500");expect("50,000");
             tap("activity");expect("entries");
             tap("account");expect("Amani Kamau");
             tap("statement");expect("Posted transactions");
             tap("privacy");expect("Reveal balances");
+            tap("privacy");tap("account");tap("switch");expect("9,500.25");
+            tap("loans");expect("No active loans.");
             tap("account");tap("logout");expect("Explore demo account");
             results.putString("portal","passed");
             finish(Activity.RESULT_OK,results);

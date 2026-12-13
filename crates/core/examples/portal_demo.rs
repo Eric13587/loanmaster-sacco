@@ -35,6 +35,28 @@ fn main() -> Result<()> {
         &j,
         Posting::new(Fund::Savings, id, "2026-08-10", "Withdrawal", 5000.0, ""),
     )?;
+    // Second fixture exercises a different member in the same journal.
+    let id = if std::env::args().nth(1).as_deref() == Some("--second") {
+        let other = j.members().add(&MemberDetails {
+            name: "Zuri Otieno".into(),
+            ..Default::default()
+        })?;
+        for (fund, day, kind, amount) in [
+            (Fund::Savings, "2026-03-20", "Deposit", 10_000.0),
+            (Fund::Savings, "2026-07-10", "Deposit", 2_500.25),
+            (Fund::Savings, "2026-11-05", "Withdrawal", 3_000.0),
+            (Fund::Christmas, "2026-10-15", "Deposit", 4_000.0),
+            (Fund::Christmas, "2026-12-02", "Withdrawal", 4_000.0),
+            (Fund::Benevolent, "2026-07-02", "Contribution", 500.0),
+            (Fund::Benevolent, "2026-08-02", "Contribution", 500.0),
+            (Fund::Benevolent, "2026-11-09", "Withdrawal", 2_000.0),
+        ] {
+            funds::post(&j, Posting::new(fund, other, day, kind, amount, ""))?;
+        }
+        other
+    } else {
+        id
+    };
     println!(
         "{}",
         serde_json::to_string_pretty(&portal::snapshot(&j, id)?).unwrap()

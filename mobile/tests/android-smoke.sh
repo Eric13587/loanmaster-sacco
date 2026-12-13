@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 PORTAL_TEST=1 bash android/build.sh
 adb install --no-incremental build/LoanMaster-Test.apk
-adb shell am instrument -w ke.kabete.loanmaster.demo/ke.kabete.loanmaster.PortalSmoke > build/result.txt &
+adb shell am instrument -w ke.kabete.loanmaster.v2.demo/ke.kabete.loanmaster.PortalSmoke > build/result.txt &
 job=$!
 sleep 3
 adb exec-out screencap -p > build/overview.png

@@ -12,8 +12,8 @@ if (input && (Object.keys(config).sort().join() !== "apiKey,projectId" ||
     !/^AIza[\w-]{35}$/.test(config.apiKey))) {
   throw new Error("Provide only the public Firebase Web app apiKey and projectId in live.json.");
 }
-const files = ["index.html","app.css","app.js","client.js","view.js","manifest.webmanifest","mark.svg","icon-192.png","icon-512.png"];
-if (config.demo) files.push("demo.json");
+const files = ["index.html","app.css","app.js","client.js","model.js","view.js","manifest.webmanifest","mark.svg","icon-192.png","icon-512.png"];
+if (config.demo) files.push("demo.json","second.json");
 await rm("dist", {recursive:true,force:true});
 await mkdir("dist");
 for (const file of files) await copyFile("web/"+file,"dist/"+file);

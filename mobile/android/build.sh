@@ -21,13 +21,13 @@ if [ "$#" -eq 0 ]; then
   mkdir "$assets"
   cp build/LoanMaster-Demo.html "$assets/"
   sed -e '/android.permission.INTERNET/d' \
-    -e 's/package="ke.kabete.loanmaster"/package="ke.kabete.loanmaster.demo"/' \
-    -e 's/android:label="LoanMaster"/android:label="LoanMaster Demo"/' \
+    -e 's/package="ke.kabete.loanmaster"/package="ke.kabete.loanmaster.v2.demo"/' \
+    -e 's/android:label="LoanMaster"/android:label="LoanMaster Demo 2"/' \
     android/AndroidManifest.xml > "$tmp/AndroidManifest.xml"
   if [ "${PORTAL_TEST:-0}" = 1 ]; then
     name=LoanMaster-Test
     sources+=(tests/PortalSmoke.java)
-    sed -i '/<\/manifest>/i\    <instrumentation android:name="ke.kabete.loanmaster.PortalSmoke" android:targetPackage="ke.kabete.loanmaster.demo"/>' "$tmp/AndroidManifest.xml"
+    sed -i '/<\/manifest>/i\    <instrumentation android:name="ke.kabete.loanmaster.PortalSmoke" android:targetPackage="ke.kabete.loanmaster.v2.demo"/>' "$tmp/AndroidManifest.xml"
   fi
 else
   cp android/AndroidManifest.xml "$tmp/AndroidManifest.xml"

@@ -1,0 +1,62 @@
+{
+  "version": 1,
+  "name": "Zuri Otieno",
+  "from": "2026-01-01",
+  "through": "2026-12-13",
+  "savings": 950025,
+  "net": 0,
+  "gross": 0,
+  "christmas": 0,
+  "benevolent": 100000,
+  "loans": [],
+  "entries": [
+    {
+      "date": "2026-12-02",
+      "account": "christmas",
+      "type": "Withdrawal",
+      "amount": -400000
+    },
+    {
+      "date": "2026-11-09",
+      "account": "benevolent",
+      "type": "Withdrawal",
+      "amount": -200000
+    },
+    {
+      "date": "2026-11-05",
+      "account": "savings",
+      "type": "Withdrawal",
+      "amount": -300000
+    },
+    {
+      "date": "2026-10-15",
+      "account": "christmas",
+      "type": "Deposit",
+      "amount": 400000
+    },
+    {
+      "date": "2026-08-02",
+      "account": "benevolent",
+      "type": "Contribution",
+      "amount": 50000
+    },
+    {
+      "date": "2026-07-10",
+      "account": "savings",
+      "type": "Deposit",
+      "amount": 250025
+    },
+    {
+      "date": "2026-07-02",
+      "account": "benevolent",
+      "type": "Contribution",
+      "amount": 50000
+    },
+    {
+      "date": "2026-03-20",
+      "account": "savings",
+      "type": "Deposit",
+      "amount": 1000000
+    }
+  ]
+}

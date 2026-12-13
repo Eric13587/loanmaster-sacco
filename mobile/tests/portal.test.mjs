@@ -5,7 +5,8 @@ import {createHash} from "node:crypto";
 import {runInNewContext} from "node:vm";
 import {setImmediate} from "node:timers/promises";
 import {checkSnapshot, firebase} from "../web/client.js";
-import {series, dashboard, welcome} from "../web/view.js";
+import {series, fundTotals, schedule, loanTotals, filtered, months, periodRange, money} from "../web/model.js";
+import {dashboard, welcome} from "../web/view.js";
 
 const sample = JSON.parse(readFileSync(new URL("../web/demo.json",import.meta.url)));
 test("desktop fixture, savings chart and exact loan balances",()=>{
@@ -29,10 +30,10 @@ test("standalone app runs with no network and handles navigation, filters, PDF a
   assert.ok(html.includes("sha256-"+createHash("sha256").update(code).digest("base64")));
   assert.doesNotMatch(code,/fetch\(|identitytoolkit\.googleapis|firestore\.googleapis/);
   const listeners={};
-  const app={addEventListener:(k,f)=>{listeners[k]=f;},setAttribute(){},removeAttribute(){}};
+  const app={querySelector(){return null},querySelectorAll(){return []},append(){},addEventListener:(k,f)=>{listeners[k]=f;},setAttribute(){},removeAttribute(){}};
   let prints=0;
   const window={addEventListener(){},print(){prints++},scrollTo(){}};
-  const document={querySelector:()=>app,addEventListener(){},body:{classList:{remove(){}}}};
+  const document={documentElement:{dataset:{}},createElement:()=>({setAttribute(){}}),querySelector:()=>app,addEventListener(){},body:{classList:{remove(){}}}};
   runInNewContext(code,{setInterval(){},document,location:{hostname:""},window});
   const go=async action=>{
     listeners.click({target:{closest:()=>({dataset:{go:action}})}});
