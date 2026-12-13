@@ -69,11 +69,11 @@ Firestore checks the UID and verified email on each read. Members cannot list ac
 
 ### Tests
 
-`tests/portal.test.mjs` checks the fictional records, filters, privacy controls, sign-out, statement action and mocked Firebase calls. The GitHub workflow runs `tests/rules.mjs` against the Firestore emulator and installs an instrumented demo on a fresh Android emulator. The distributed demo contains no instrumentation. Run the rules suite locally with JDK 21 and Node 22 from this folder.
+`tests/portal.test.mjs` checks the fictional records, filters, privacy controls, sign-out, statement action and mocked Firebase calls. The GitHub workflow runs `tests/rules.mjs` against the Firestore emulator, checks two verified accounts against both emulators in `tests/member-flow.mjs`, and installs an instrumented demo on a fresh Android emulator. The distributed demo contains no instrumentation. Run the rules suite locally with JDK 21 and Node 22 from this folder.
 
 ```sh
 npm install --no-save --no-audit --no-fund firebase@12 @firebase/rules-unit-testing@5 firebase-tools@15
-./node_modules/.bin/firebase emulators:exec --only firestore --project demo-loanmaster "node tests/rules.mjs"
+./node_modules/.bin/firebase emulators:exec --only auth,firestore --project demo-loanmaster "node tests/rules.mjs && node tests/member-flow.mjs"
 ```
 
 See [Firebase Auth REST](https://firebase.google.com/docs/reference/rest/auth), [Firestore REST authentication](https://firebase.google.com/docs/firestore/use-rest-api), [Security Rules](https://firebase.google.com/docs/firestore/security/rules-conditions) and [Firebase privacy and security](https://firebase.google.com/support/privacy).

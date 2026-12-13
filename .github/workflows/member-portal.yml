@@ -25,7 +25,7 @@ jobs:
           java-version: '21'
       - run: node build.mjs && node offline.mjs && node tests/portal.test.mjs
       - run: npm install --no-save --no-audit --no-fund firebase@12 @firebase/rules-unit-testing@5 firebase-tools@15
-      - run: ./node_modules/.bin/firebase emulators:exec --only firestore --project demo-loanmaster "node tests/rules.mjs"
+      - run: ./node_modules/.bin/firebase emulators:exec --only auth,firestore --project demo-loanmaster "node tests/rules.mjs && node tests/member-flow.mjs"
   android:
     runs-on: ubuntu-latest
     timeout-minutes: 20
