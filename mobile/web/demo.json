@@ -1,0 +1,390 @@
+{
+  "version": 1,
+  "name": "Amani Kamau",
+  "from": "2026-01-01",
+  "through": "2026-12-13",
+  "savings": 18500000,
+  "net": 5000000,
+  "gross": 5750000,
+  "christmas": 2400000,
+  "benevolent": 600000,
+  "loans": [
+    {
+      "ref": "L-001",
+      "instalment": 575000,
+      "due": "2027-01-05",
+      "paused": false
+    }
+  ],
+  "entries": [
+    {
+      "date": "2026-12-08",
+      "account": "savings",
+      "type": "Deposit",
+      "amount": 500000
+    },
+    {
+      "date": "2026-12-05",
+      "account": "loans",
+      "type": "Interest Charged",
+      "ref": "L-001",
+      "amount": 75000
+    },
+    {
+      "date": "2026-12-05",
+      "account": "loans",
+      "type": "Repayment",
+      "ref": "L-001",
+      "amount": 575000
+    },
+    {
+      "date": "2026-12-04",
+      "account": "christmas",
+      "type": "Deposit",
+      "amount": 200000
+    },
+    {
+      "date": "2026-12-02",
+      "account": "benevolent",
+      "type": "Contribution",
+      "amount": 50000
+    },
+    {
+      "date": "2026-11-08",
+      "account": "savings",
+      "type": "Deposit",
+      "amount": 500000
+    },
+    {
+      "date": "2026-11-05",
+      "account": "loans",
+      "type": "Interest Charged",
+      "ref": "L-001",
+      "amount": 75000
+    },
+    {
+      "date": "2026-11-05",
+      "account": "loans",
+      "type": "Repayment",
+      "ref": "L-001",
+      "amount": 575000
+    },
+    {
+      "date": "2026-11-04",
+      "account": "christmas",
+      "type": "Deposit",
+      "amount": 200000
+    },
+    {
+      "date": "2026-11-02",
+      "account": "benevolent",
+      "type": "Contribution",
+      "amount": 50000
+    },
+    {
+      "date": "2026-10-08",
+      "account": "savings",
+      "type": "Deposit",
+      "amount": 1000000
+    },
+    {
+      "date": "2026-10-05",
+      "account": "loans",
+      "type": "Interest Charged",
+      "ref": "L-001",
+      "amount": 75000
+    },
+    {
+      "date": "2026-10-05",
+      "account": "loans",
+      "type": "Repayment",
+      "ref": "L-001",
+      "amount": 575000
+    },
+    {
+      "date": "2026-10-04",
+      "account": "christmas",
+      "type": "Deposit",
+      "amount": 200000
+    },
+    {
+      "date": "2026-10-02",
+      "account": "benevolent",
+      "type": "Contribution",
+      "amount": 50000
+    },
+    {
+      "date": "2026-09-08",
+      "account": "savings",
+      "type": "Deposit",
+      "amount": 500000
+    },
+    {
+      "date": "2026-09-05",
+      "account": "loans",
+      "type": "Interest Charged",
+      "ref": "L-001",
+      "amount": 75000
+    },
+    {
+      "date": "2026-09-05",
+      "account": "loans",
+      "type": "Repayment",
+      "ref": "L-001",
+      "amount": 575000
+    },
+    {
+      "date": "2026-09-04",
+      "account": "christmas",
+      "type": "Deposit",
+      "amount": 200000
+    },
+    {
+      "date": "2026-09-02",
+      "account": "benevolent",
+      "type": "Contribution",
+      "amount": 50000
+    },
+    {
+      "date": "2026-08-10",
+      "account": "savings",
+      "type": "Withdrawal",
+      "amount": -500000
+    },
+    {
+      "date": "2026-08-08",
+      "account": "savings",
+      "type": "Deposit",
+      "amount": 500000
+    },
+    {
+      "date": "2026-08-05",
+      "account": "loans",
+      "type": "Interest Charged",
+      "ref": "L-001",
+      "amount": 75000
+    },
+    {
+      "date": "2026-08-05",
+      "account": "loans",
+      "type": "Repayment",
+      "ref": "L-001",
+      "amount": 575000
+    },
+    {
+      "date": "2026-08-04",
+      "account": "christmas",
+      "type": "Deposit",
+      "amount": 200000
+    },
+    {
+      "date": "2026-08-02",
+      "account": "benevolent",
+      "type": "Contribution",
+      "amount": 50000
+    },
+    {
+      "date": "2026-07-08",
+      "account": "savings",
+      "type": "Deposit",
+      "amount": 500000
+    },
+    {
+      "date": "2026-07-05",
+      "account": "loans",
+      "type": "Interest Charged",
+      "ref": "L-001",
+      "amount": 75000
+    },
+    {
+      "date": "2026-07-05",
+      "account": "loans",
+      "type": "Repayment",
+      "ref": "L-001",
+      "amount": 575000
+    },
+    {
+      "date": "2026-07-04",
+      "account": "christmas",
+      "type": "Deposit",
+      "amount": 200000
+    },
+    {
+      "date": "2026-07-02",
+      "account": "benevolent",
+      "type": "Contribution",
+      "amount": 50000
+    },
+    {
+      "date": "2026-06-08",
+      "account": "savings",
+      "type": "Deposit",
+      "amount": 500000
+    },
+    {
+      "date": "2026-06-05",
+      "account": "loans",
+      "type": "Interest Charged",
+      "ref": "L-001",
+      "amount": 75000
+    },
+    {
+      "date": "2026-06-05",
+      "account": "loans",
+      "type": "Repayment",
+      "ref": "L-001",
+      "amount": 575000
+    },
+    {
+      "date": "2026-06-04",
+      "account": "christmas",
+      "type": "Deposit",
+      "amount": 200000
+    },
+    {
+      "date": "2026-06-02",
+      "account": "benevolent",
+      "type": "Contribution",
+      "amount": 50000
+    },
+    {
+      "date": "2026-05-08",
+      "account": "savings",
+      "type": "Deposit",
+      "amount": 500000
+    },
+    {
+      "date": "2026-05-05",
+      "account": "loans",
+      "type": "Interest Charged",
+      "ref": "L-001",
+      "amount": 75000
+    },
+    {
+      "date": "2026-05-05",
+      "account": "loans",
+      "type": "Repayment",
+      "ref": "L-001",
+      "amount": 575000
+    },
+    {
+      "date": "2026-05-04",
+      "account": "christmas",
+      "type": "Deposit",
+      "amount": 200000
+    },
+    {
+      "date": "2026-05-02",
+      "account": "benevolent",
+      "type": "Contribution",
+      "amount": 50000
+    },
+    {
+      "date": "2026-04-08",
+      "account": "savings",
+      "type": "Deposit",
+      "amount": 500000
+    },
+    {
+      "date": "2026-04-05",
+      "account": "loans",
+      "type": "Interest Charged",
+      "ref": "L-001",
+      "amount": 75000
+    },
+    {
+      "date": "2026-04-05",
+      "account": "loans",
+      "type": "Repayment",
+      "ref": "L-001",
+      "amount": 575000
+    },
+    {
+      "date": "2026-04-04",
+      "account": "christmas",
+      "type": "Deposit",
+      "amount": 200000
+    },
+    {
+      "date": "2026-04-02",
+      "account": "benevolent",
+      "type": "Contribution",
+      "amount": 50000
+    },
+    {
+      "date": "2026-03-08",
+      "account": "savings",
+      "type": "Deposit",
+      "amount": 500000
+    },
+    {
+      "date": "2026-03-05",
+      "account": "loans",
+      "type": "Interest Charged",
+      "ref": "L-001",
+      "amount": 75000
+    },
+    {
+      "date": "2026-03-05",
+      "account": "loans",
+      "type": "Repayment",
+      "ref": "L-001",
+      "amount": 575000
+    },
+    {
+      "date": "2026-03-04",
+      "account": "christmas",
+      "type": "Deposit",
+      "amount": 200000
+    },
+    {
+      "date": "2026-03-02",
+      "account": "benevolent",
+      "type": "Contribution",
+      "amount": 50000
+    },
+    {
+      "date": "2026-02-08",
+      "account": "savings",
+      "type": "Deposit",
+      "amount": 500000
+    },
+    {
+      "date": "2026-02-05",
+      "account": "loans",
+      "type": "Loan Issued",
+      "ref": "L-001",
+      "amount": 10000000
+    },
+    {
+      "date": "2026-02-04",
+      "account": "christmas",
+      "type": "Deposit",
+      "amount": 200000
+    },
+    {
+      "date": "2026-02-02",
+      "account": "benevolent",
+      "type": "Contribution",
+      "amount": 50000
+    },
+    {
+      "date": "2026-01-08",
+      "account": "savings",
+      "type": "Deposit",
+      "amount": 500000
+    },
+    {
+      "date": "2026-01-04",
+      "account": "christmas",
+      "type": "Deposit",
+      "amount": 200000
+    },
+    {
+      "date": "2026-01-02",
+      "account": "benevolent",
+      "type": "Contribution",
+      "amount": 50000
+    }
+  ]
+}

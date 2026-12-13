@@ -37,3 +37,15 @@ logs/
 *.pdf
 statement_*.html
 *_statement_*.html
+
+# Private portal settings, Firebase state and local signing material
+**/live.json
+**/google-services.json
+**/*firebase-adminsdk*.json
+*.jks
+*.keystore
+.firebase/
+.firebaserc
+*-debug.log
+node_modules/
+*.apk

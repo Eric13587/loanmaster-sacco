@@ -1,0 +1,66 @@
+name: Member portal
+on:
+  push:
+    branches: [feature/member-portal]
+  pull_request:
+    paths: ['mobile/**', 'crates/core/src/portal.rs', 'crates/app/src/dialogs/portal/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  member-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - run: node build.mjs && node offline.mjs && node tests/portal.test.mjs
+      - run: npm install --no-save --no-audit --no-fund firebase@12 @firebase/rules-unit-testing@5 firebase-tools@15
+      - run: ./node_modules/.bin/firebase emulators:exec --only firestore --project demo-loanmaster "node tests/rules.mjs"
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Build and verify offline APK
+        run: bash mobile/android/build.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: LoanMaster-Demo
+          path: |
+            mobile/build/LoanMaster-Demo.apk
+            mobile/build/LoanMaster-Demo.html
+      - name: Enable KVM on the hosted runner
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          profile: pixel_6
+          script: bash mobile/tests/android-smoke.sh
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: Android-screens
+          path: |
+            mobile/build/*.png
+            mobile/build/screen.xml

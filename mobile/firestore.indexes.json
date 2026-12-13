@@ -1,0 +1,7 @@
+{
+  "indexes": [],
+  "fieldOverrides": [
+    {"collectionGroup":"memberViews","fieldPath":"snapshot","indexes":[]},
+    {"collectionGroup":"memberViews","fieldPath":"email","indexes":[]}
+  ]
+}

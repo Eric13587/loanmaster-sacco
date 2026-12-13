@@ -1,0 +1,36 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function verified() {
+      return request.auth != null && request.auth.token.email_verified == true
+        && request.auth.token.email is string;
+    }
+    // Only a trusted project operator can grant or remove this role in the console.
+    function publisher() {
+      return verified() && exists(/databases/$(database)/documents/publishers/$(request.auth.uid));
+    }
+    match /memberViews/{uid} {
+      function owner() {
+        return verified() && request.auth.uid == uid;
+      }
+      function validUpdate() {
+        let next = request.resource.data;
+        return next.email == resource.data.email && (
+          (next.status == 'revoked' && next.keys().hasOnly(['email', 'status']))
+          || (next.status == 'active'
+            && next.keys().hasOnly(['email', 'status', 'link', 'snapshot'])
+            && next.link is string && next.link.matches('^[a-f0-9]{32}$')
+            && next.snapshot is string && next.snapshot.size() > 0 && next.snapshot.size() <= 200000
+            && (resource.data.status != 'active' || next.link == resource.data.link))
+        );
+      }
+      allow get: if (owner() && (resource == null || resource.data.email == request.auth.token.email)) || publisher();
+      allow list: if publisher();
+      allow create: if owner() && request.resource.data.keys().hasOnly(['email', 'status'])
+        && request.resource.data.status == 'pending'
+        && request.resource.data.email == request.auth.token.email;
+      allow update: if publisher() && validUpdate();
+      // No client deletes, no member edits and no default access elsewhere.
+    }
+  }
+}
