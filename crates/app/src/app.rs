@@ -231,6 +231,12 @@ impl LoanMasterApp {
                 }
             });
             ui.menu_button("Tools", |ui| {
+                if ui.button("Member portal…").on_hover_text("Review registrations and publish approved statements").clicked() {
+                    match crate::dialogs::portal::Portal::new() {
+                        Ok(portal) => actions.push(Action::dialog(Box::new(portal))),
+                        Err(e) => actions.push(Action::Notice(Notice::from_error("Member portal", &e))),
+                    }
+                }
                 if ui.button("Settings…").on_hover_text("Organization, financial, funds, report and appearance settings").clicked() {
                     actions.push(Action::dialog(SettingsForm::new(&ws.journal)));
                 }

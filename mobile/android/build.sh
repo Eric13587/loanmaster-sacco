@@ -13,6 +13,8 @@ trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/res/drawable-nodpi" "$tmp/classes" "$tmp/dex"
 cp web/icon-192.png "$tmp/res/drawable-nodpi/icon.png"
 assets=dist
+name=LoanMaster-Demo
+sources=(android/MainActivity.java)
 if [ "$#" -eq 0 ]; then
   node offline.mjs
   assets="$tmp/assets"
@@ -22,13 +24,18 @@ if [ "$#" -eq 0 ]; then
     -e 's/package="ke.kabete.loanmaster"/package="ke.kabete.loanmaster.demo"/' \
     -e 's/android:label="LoanMaster"/android:label="LoanMaster Demo"/' \
     android/AndroidManifest.xml > "$tmp/AndroidManifest.xml"
+  if [ "${PORTAL_TEST:-0}" = 1 ]; then
+    name=LoanMaster-Test
+    sources+=(tests/PortalSmoke.java)
+    sed -i '/<\/manifest>/i\    <instrumentation android:name="ke.kabete.loanmaster.PortalSmoke" android:targetPackage="ke.kabete.loanmaster.demo"/>' "$tmp/AndroidManifest.xml"
+  fi
 else
   cp android/AndroidManifest.xml "$tmp/AndroidManifest.xml"
 fi
 "$tools/aapt2" compile --dir "$tmp/res" -o "$tmp/res.zip"
 "$tools/aapt2" link --manifest "$tmp/AndroidManifest.xml" -I "$android" \
   -A "$assets" -o "$tmp/app.apk" "$tmp/res.zip"
-javac --release 11 -classpath "$android" -d "$tmp/classes" android/MainActivity.java
+javac --release 11 -classpath "$android" -d "$tmp/classes" "${sources[@]}"
 "$tools/d8" --min-api 26 --lib "$android" --output "$tmp/dex" "$tmp"/classes/ke/kabete/loanmaster/*.class
 jar uf "$tmp/app.apk" -C "$tmp/dex" classes.dex
 "$tools/zipalign" -f 4 "$tmp/app.apk" "$tmp/aligned.apk"
@@ -41,6 +48,6 @@ fi
 keytool -genkeypair -keystore "$tmp/demo.jks" -storepass demo-only -keypass demo-only \
   -alias demo -keyalg RSA -keysize 2048 -validity 365 -dname "CN=LoanMaster Offline Demo" >/dev/null
 "$tools/apksigner" sign --ks "$tmp/demo.jks" --ks-pass pass:demo-only \
-  --out build/LoanMaster-Demo.apk "$tmp/aligned.apk"
-"$tools/apksigner" verify --verbose build/LoanMaster-Demo.apk
-"$tools/aapt" dump permissions build/LoanMaster-Demo.apk
+  --out "build/$name.apk" "$tmp/aligned.apk"
+"$tools/apksigner" verify --verbose "build/$name.apk"
+"$tools/aapt" dump permissions "build/$name.apk"

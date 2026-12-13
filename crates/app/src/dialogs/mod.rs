@@ -13,6 +13,7 @@ pub mod confirm;
 pub mod files;
 pub mod designer;
 pub mod payroll;
+pub mod portal;
 pub mod mail;
 pub mod fund;
 pub mod imports;
@@ -59,6 +60,7 @@ dialogs! {
     LoanReport(reports::LoanReport),
     Designer(designer::Designer),
     Payroll(payroll::Payroll),
+    Portal(Box<portal::Portal>),
     MembersList(reports::MembersList),
     Statements(statements::Statements),
     Settings(settings::SettingsForm),
@@ -92,6 +94,7 @@ impl Dialog {
             Dialog::SuspendSavings(d) => d.show(ctx, journal, actions),
             Dialog::FundReport(d) => d.show(ctx, journal, actions),
             Dialog::LoanReport(d) => d.show(ctx, journal, actions),
+            Dialog::Portal(d) => d.show(ctx, journal),
             Dialog::Payroll(d) => d.show(ctx,journal,actions),
             Dialog::Designer(d) => d.show(ctx, journal, actions),
             Dialog::MembersList(d) => d.show(ctx, journal, actions),

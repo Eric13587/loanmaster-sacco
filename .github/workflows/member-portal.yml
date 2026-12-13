@@ -63,4 +63,4 @@ jobs:
           name: Android-screens
           path: |
             mobile/build/*.png
-            mobile/build/screen.xml
+            mobile/build/result.txt
