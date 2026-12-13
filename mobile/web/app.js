@@ -1,26 +1,30 @@
 import { checkSnapshot, firebase } from "./client.js";
-import { months } from "./model.js";
-import { welcome, waiting, dashboard, results, icon, esc } from "./view.js";
+import { months, periodRange, series, filterError } from "./model.js";
+import { welcome, waiting, dashboard, results, icon } from "./view.js";
 
 const app=document.querySelector("#app");
 const android=location.hostname==="appassets.androidplatform.net";
-const defaults=()=>({filter:"",period:"",query:"",kind:"",reference:"",order:"new",limit:12});
+const defaults=()=>({filter:"",period:"",query:"",kind:"",reference:"",order:"new",limit:12,from:"",to:"",min:"",max:"",advanced:false});
 const blank=()=>({mode:"login",email:"",notice:"",page:"home",...defaults(),range:6,fundMonth:"",
-  reportMonth:"",reportFund:"",hide:false,status:null,snapshot:null,session:null,member:0,theme:"auto"});
+  reportMonth:"",reportFund:"",reportFrom:"",reportTo:"",reportAdvanced:false,carried:false,issue:false,hide:false,status:null,snapshot:null,session:null,member:0,theme:"auto"});
 let state=blank(),api,readDemo,busy=false,epoch=0,lastUse=0,started=0,background=0;
 const live=()=>!state.demo && state.session;
 const trail=[];
 const tabsList=["home","loans","activity","statement","account"];
 const funds=["savings","christmas","benevolent"];
+if(window.history) window.history.scrollRestoration="manual";
 const currentFocus=()=>{
   const el=document.activeElement;
   return el && app.contains(el)?[el.name,el.dataset.go,el.dataset.id,el.dataset.size]:null;
 };
 function render(top=true) {
+  const y=window.scrollY;
+  const expanded=!top&&app.querySelector("details.categories")?.open;
   const focus=top?null:currentFocus();
   document.documentElement.dataset.theme=state.theme;
   app.innerHTML=state.snapshot?dashboard(state):state.session?
     waiting(state.status,state.session.email,state.hide,state.notice):welcome(state);
+  if(expanded && app.querySelector("details.categories")) app.querySelector("details.categories").open=true;
   if(top) {
     window.scrollTo(0,0);
     app.querySelector("h1")?.focus({preventScroll:true});
@@ -28,6 +32,7 @@ function render(top=true) {
     const target=[...app.querySelectorAll("button,select,input")].find(e=>
       e.name===focus[0]&&e.dataset.go===focus[1]&&e.dataset.id===focus[2]&&e.dataset.size===focus[3]);
     target?.focus({preventScroll:true});
+    window.scrollTo(0,y);
   }
 }
 function leave(message="") {
@@ -43,17 +48,22 @@ function leave(message="") {
 function expired() {
   if(!live()) return false;
   const now=Date.now();
-  if(now-lastUse>5*60000 || now-started>45*60000 || (background&&now-background>60000)) {
+  if(now<lastUse || now-lastUse>=5*60000 || now-started>=45*60000 || (background&&now-background>=60000)) {
     leave("Session ended for privacy. Sign in again.");
     return true;
   }
   return false;
 }
-setInterval(expired,10000);
+setInterval(expired,1000);
 document.addEventListener("visibilitychange",()=>{
-  if(!live()) return;
+  if(state.demo) return;
   if(document.hidden) {
-    background=Date.now();
+    if(!live()) {
+      // Clear revealed passwords and abandon sign-in even if a reply is in flight.
+      leave();
+      return;
+    }
+    if(!background) background=Date.now();
     document.body.classList.add("away");
   } else {
     expired();
@@ -62,7 +72,8 @@ document.addEventListener("visibilitychange",()=>{
   }
 });
 window.addEventListener("pagehide",()=>{if(!state.demo) leave();});
-function touch(){if(!expired()) lastUse=Date.now();}
+window.addEventListener("beforeprint",expired);
+function touch(){if(!document.hidden&&!expired()) lastUse=Date.now();}
 for(const event of ["pointerdown","keydown","scroll"]) document.addEventListener(event,touch,{passive:true});
 
 // Only a navigation marker goes into browser history. Search text, identity,
@@ -74,7 +85,7 @@ function pushMarker() {
 }
 function navigate(page,changes={},nested=false) {
   if(nested) {
-    const keys=["page","origin","nested","entryId","fundMonth","range","reportMonth","reportFund",...Object.keys(defaults())];
+    const keys=["page","origin","nested","entryId","fundMonth","range","reportMonth","reportFund","reportFrom","reportTo","reportAdvanced","carried","issue",...Object.keys(defaults())];
     const restore=Object.fromEntries(keys.map(k=>[k,state[k]]));
     trail.push({restore,y:window.scrollY,focus:currentFocus()});
     pushMarker();
@@ -82,7 +93,7 @@ function navigate(page,changes={},nested=false) {
     if(state.page==="home"&&page!=="home") pushMarker();
     trail.length=0;
   }
-  Object.assign(state,{page,nested,notice:""},changes);
+  Object.assign(state,{page,nested,issue:false,notice:""},changes);
   render();
 }
 function back() {
@@ -122,8 +133,12 @@ async function run(operation) {
   app.append(status);
   try {
     const result=await operation();
-    if(ticket!==epoch) return;
+    if(ticket!==epoch||expired()) return;
     if(result.session && result.session!==state.session) started=lastUse=Date.now();
+    if(result.status) {
+      trail.length=0;
+      result.checked=new Date().toISOString();
+    }
     state={...state,error:false,notice:"",...result};
     if(live() && document.hidden) {
       if(!background) background=Date.now();
@@ -131,7 +146,7 @@ async function run(operation) {
     }
     render();
   } catch(error) {
-    if(ticket!==epoch) return;
+    if(ticket!==epoch||expired()) return;
     if(state.demo) {
       leave();
       app.insertAdjacentHTML("afterbegin",'<p class="message warn" role="alert">Demo unavailable. Try reopening the app.</p>');
@@ -154,17 +169,22 @@ const sample=async member=>({snapshot:checkSnapshot(await readDemo(member)),memb
 function reload() {
   return run(async()=>{
     const data=state.demo?await sample(state.member):await api.load(state.session);
-    trail.length=0;
     if(!data.snapshot) return {...blank(),demo:state.demo,theme:state.theme,session:state.session,hide:state.hide,...data,
-      notice:data.status==="pending"?"Approval is still pending.":"Access is still paused."};
+      notice:data.status==="pending"?"Approval is still pending.":
+        state.status==="active"?"Your previous records have been cleared.":"Access is still paused."};
     const valid=months(data.snapshot);
     const keepMonth=key=>valid.includes(key)?key:"";
     const page=state.page==="entry"?"activity":state.page;
     const refs=data.snapshot.entries.some(e=>e.ref===state.reference)||data.snapshot.loans.some(l=>l.ref===state.reference);
     const kind=data.snapshot.entries.some(e=>e.type===state.kind&&(!state.filter||e.account===state.filter));
-    return {...data,page,nested:false,period:keepMonth(state.period),reportMonth:keepMonth(state.reportMonth),
+    const validDates=periodRange(data.snapshot,[state.from,state.to]);
+    const validReport=periodRange(data.snapshot,[state.reportFrom,state.reportTo]);
+    return {...data,page,nested:false,issue:false,entryId:undefined,origin:undefined,
+      ...(validDates?{}:{from:"",to:""}),...(validReport?{}:{reportFrom:"",reportTo:""}),
+      period:keepMonth(state.period),reportMonth:keepMonth(state.reportMonth),
       fundMonth:keepMonth(state.fundMonth),reference:refs?state.reference:"",kind:kind?state.kind:"",
-      notice:state.demo?"Demo reloaded.":data.updated===state.updated?"Checked just now. No new publication.":"Latest publication loaded."};
+      notice:state.demo?"Offline sample reloaded. The cutoff is unchanged.":
+        data.updated===state.updated?"No new publication. The office must publish again for newer figures.":"Latest publication loaded."};
   });
 }
 app.addEventListener("submit",event=>{
@@ -181,7 +201,8 @@ app.addEventListener("submit",event=>{
     return;
   }
   const resend=event.submitter?.name==="resend";
-  event.target.reset();
+  for(const field of event.target.querySelectorAll("input")) field.value="";
+
   run(async()=>{
     if(state.mode==="reset") {
       await api.reset(email);
@@ -194,6 +215,24 @@ app.addEventListener("submit",event=>{
     return api.signIn(email,password,resend);
   });
 });
+function changeMonth(key,drag=null) {
+  if(key&&!months(state.snapshot).includes(key)) return;
+  state.fundMonth=key;
+  const index=months(state.snapshot).indexOf(key);
+  if(index>=state.range) state.range=index<6?6:12;
+  if(drag) {
+    // Keep the native range element mounted throughout a drag.
+    const template=document.createElement("template");
+    template.innerHTML=dashboard(state);
+    const next=template.content;
+    const replace=selector=>app.querySelector(selector).replaceWith(next.querySelector(selector));
+    for(const selector of [".plot",".axis",".fund [aria-live]",".stepper",".columns>div:last-child"]) replace(selector);
+    drag.setAttribute("aria-valuetext",next.querySelector("[name=point]").getAttribute("aria-valuetext"));
+  } else render(false);
+}
+function resetReport() {
+  return {reportFrom:"",reportTo:"",reportMonth:"",reportAdvanced:false,carried:false};
+}
 app.addEventListener("click",event=>{
   const button=event.target.closest("[data-go]");
   const action=button?.dataset;
@@ -203,8 +242,9 @@ app.addEventListener("click",event=>{
   if(go==="privacy" && (state.snapshot||state.session)) {
     state.hide=!state.hide;
     state.notice="";
-    state.query=state.reference="";
-    for(const step of trail) step.restore.query=step.restore.reference="";
+    const redact={query:"",reference:"",min:"",max:"",issue:false};
+    Object.assign(state,redact);
+    for(const step of trail) Object.assign(step.restore,redact);
     return render(false);
   }
   if(busy) return;
@@ -216,6 +256,7 @@ app.addEventListener("click",event=>{
     const field=button.form.elements[action.field];
     const show=field.type==="password";
     field.type=show?"text":"password";
+    button.setAttribute("aria-pressed",String(show));
     button.setAttribute("aria-label",(show?"Hide ":"Show ")+(action.field==="confirm"?"confirmation":"password"));
     button.innerHTML=icon(show?"hide":"show");
     field.focus();
@@ -227,24 +268,43 @@ app.addEventListener("click",event=>{
     state.mode=go;state.notice="";return render();
   }
   if(state.demo&&(go==="demo"||go==="switch")) {
-    const member=go==="demo"?0:1-state.member;
+    const member=go==="demo"?Number(action.member||0):1-state.member;
     const {theme,hide}=state;
-    trail.length=0;
+    if(go==="switch") leave();
     return run(async()=>({...blank(),theme,hide,demo:true,...await sample(member)}));
   }
   if(go==="refresh"&&(live()||state.snapshot)) return reload();
   if(!state.snapshot) return;
   if(go==="print"&&!state.hide&&state.page==="statement") {
+    if(!periodRange(state.snapshot,state.reportMonth||[state.reportFrom,state.reportTo])) return;
     if(android) location.href="/print";
     else window.print();
+    return;
+  }
+  if(go==="month") return changeMonth(action.month);
+  if(go==="previous"||go==="following") {
+    const keys=months(state.snapshot);
+    const next=keys[keys.indexOf(state.fundMonth)+(go==="previous"?1:-1)];
+    if(next) changeMonth(next);
     return;
   }
   if(go==="range") {
     const expanded=app.querySelector("details")?.open;
     state.range=Number(action.size);
+    if(months(state.snapshot).indexOf(state.fundMonth)>=state.range) state.fundMonth=state.snapshot.through.slice(0,7);
     render(false);
     if(expanded) app.querySelector("details").open=true;
     return;
+  }
+  if(go==="resetDates") {Object.assign(state,resetReport());return render(false);}
+  if(go==="remove"&&Object.hasOwn(defaults(),action.key)) {
+    state[action.key]="";
+    state.limit=12;
+    return render(false);
+  }
+  if(go==="activityReport"&&!filterError(state.snapshot,state)) {
+    return navigate("statement",{...resetReport(),reportFund:state.filter,reportMonth:state.period,
+      reportFrom:state.from,reportTo:state.to,reportAdvanced:!!(state.from||state.to),carried:true},true);
   }
   if(go==="clear") {Object.assign(state,defaults());return render(false);}
   if(go==="order") {state.order=state.order==="old"?"new":"old";state.limit=12;return render(false);}
@@ -259,36 +319,60 @@ app.addEventListener("click",event=>{
     const origin=funds.includes(state.page)?"home":state.page;
     return navigate("entry",{entryId,origin},true);
   }
+  if(go==="issue"&&!state.hide) return navigate("entry",{issue:true},true);
   if(go==="related") {
     const e=state.snapshot.entries[state.entryId];
-    return navigate("activity",{...defaults(),filter:e.account,period:e.date.slice(0,7),reference:state.hide?"":e.ref||""});
+    return navigate("activity",{...defaults(),filter:e.account,period:e.date.slice(0,7),reference:state.hide?"":e.ref||""},true);
   }
   if(go==="ledger"||go==="report") {
-    const period=funds.includes(state.page)?state.fundMonth:"";
+    const period=action.month||(funds.includes(state.page)?state.fundMonth:"");
     const filter=action.fund;
     const reference=state.snapshot.loans[action.loan]?.ref||"";
-    if(go==="report") return navigate("statement",{reportFund:filter,reportMonth:period},true);
+    if(go==="report") return navigate("statement",{...resetReport(),reportFund:filter,reportMonth:period},true);
     return navigate("activity",{...defaults(),filter,period,reference},true);
   }
-  if(funds.includes(go)) return navigate(go,{fundMonth:"",range:6},true);
+  if(funds.includes(go)) return navigate(go,{fundMonth:state.snapshot.through.slice(0,7),range:6},true);
   if(tabsList.includes(go)) return navigate(go,action.reset?defaults():{});
 });
+app.addEventListener("toggle",({target})=>{
+  if(target.matches("details.advanced")) state[state.page==="statement"?"reportAdvanced":"advanced"]=target.open;
+},true);
 app.addEventListener("input",({target})=>{
   if(target.name==="confirm"||target.name==="password") target.form.elements.confirm?.setCustomValidity("");
-  if(target.name!=="query"||state.page!=="activity"||expired()) return;
-  state.query=target.value;
+  if(!state.snapshot||state.hide||expired()) return;
+  if(target.name==="point") return changeMonth(series(state.snapshot,state.range,state.page)[Number(target.value)].key,target);
+  if(!["query","min","max"].includes(target.name)||state.page!=="activity") return;
+  state[target.name]=target.value;
   state.limit=12;
+  const expanded=app.querySelector("details.categories")?.open;
   app.querySelector("#results").innerHTML=results(state);
+  if(expanded&&app.querySelector("details.categories")) app.querySelector("details.categories").open=true;
 });
 app.addEventListener("change",({target})=>{
-  if(expired()||!state.snapshot) return;
+  if(expired()||!state.snapshot||state.hide) return;
   const {name,value}=target;
   if(name==="fund") {state.filter=value;state.kind=state.reference="";}
-  else if(["period","kind","reference","reportFund","reportMonth","fundMonth","theme"].includes(name)) state[name]=value;
+  else if(name==="fundMonth") return changeMonth(value);
+  else if(name==="period") {state.period=value;state.from=state.to="";}
+  else if(name==="from"||name==="to") {state.period="";state[name]=value;state.advanced=true;}
+  else if(name==="reportMonth") Object.assign(state,resetReport(),{reportMonth:value});
+  else if(name==="reportFrom"||name==="reportTo") {
+    state.reportMonth="";state[name]=value;state.reportAdvanced=true;
+  }
+  else if(["kind","reference","reportFund","theme"].includes(name)) state[name]=value;
   else return;
   state.notice="";
   state.limit=12;
   render(false);
+});
+app.addEventListener("keydown",event=>{
+  const el=event.target;
+  if(event.key!=="Enter"||event.isComposing||el.tagName!=="INPUT") return;
+  const next=el.form?.querySelector("input[name=password]");
+  if((el.name==="email"&&next) || (el.name==="password"&&state.mode==="register")) {
+    event.preventDefault();
+    (el.name==="email"?next:el.form.elements.confirm).focus();
+  } else if(["query","min","max"].includes(el.name)) el.blur();
 });
 
 async function start() {
@@ -304,4 +388,11 @@ async function start() {
     navigator.serviceWorker.register("./sw.js").catch(()=>{ /* Online access still works. */ });
   }
 }
-start().catch(()=>{app.innerHTML=`<p class="loading" role="alert">${esc("Couldn’t load LoanMaster. Check your connection and reopen the app.")}</p>`;});
+async function boot() {
+  try { await start(); }
+  catch {
+    app.innerHTML='<main class="welcome"><section><h1>LoanMaster</h1><p role="alert">Couldn’t open the app. Check your connection.</p><button class="primary">Try again</button></section></main>';
+    app.querySelector("button").onclick=()=>{app.innerHTML='<p role="status" class="loading">Opening LoanMaster…</p>';boot();};
+  }
+}
+boot();

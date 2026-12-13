@@ -38,20 +38,26 @@ public final class PortalSmoke extends Instrumentation {
         js("document.querySelector('[data-go="+page+"]').click()");
         SystemClock.sleep(400);
     }
+    private void check(String expression, String message) throws Exception {
+        if (!"true".equals(js(expression))) throw new AssertionError(message);
+    }
     @Override public void onStart() {
         Bundle results=new Bundle();
         try {
             Activity activity=startActivitySync(new Intent(getTargetContext(),MainActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-            runOnMainSync(() -> web=(WebView)((ViewGroup)activity.findViewById(android.R.id.content)).getChildAt(0));
+            runOnMainSync(() -> {
+                ViewGroup content=activity.findViewById(android.R.id.content);
+                web=(WebView)((ViewGroup)content.getChildAt(0)).getChildAt(0);
+            });
             expect("Explore demo account");
             SystemClock.sleep(1000);
             tap("demo");
             expect("Amani");
             expect("185,000");
-            if(!"true".equals(js("document.documentElement.scrollWidth<=window.innerWidth"))) {
-                throw new AssertionError("Horizontal overflow");
-            }
+            check("document.documentElement.scrollWidth<=window.innerWidth","Horizontal overflow");
+            check("document.querySelector('nav').getBoundingClientRect().bottom<=innerHeight+1",
+                "Navigation is outside the viewport");
             SystemClock.sleep(3000);
             tap("savings");expect("Opening balance");
             tap("entry");expect("Balance at end of day");
@@ -63,8 +69,17 @@ public final class PortalSmoke extends Instrumentation {
             tap("activity");expect("entries");
             tap("account");expect("Amani Kamau");
             tap("statement");expect("Posted transactions");
+            js("for (const [name,value] of [['reportFund','savings'],['reportMonth','2026-08']]) {" +
+                "const field=document.querySelector('[name='+name+']'); field.value=value;" +
+                "field.dispatchEvent(new Event('change',{bubbles:true})); }");
+            expect("160,000");expect("Posted transactions (2)");
             tap("privacy");expect("Reveal balances");
+            check("!document.querySelector('#statement,[data-go=print]') && " +
+                "!/Amani|160,000|L-001/.test(document.querySelector('#app').innerHTML)",
+                "Hidden statement leaked details or print");
             tap("privacy");tap("account");tap("switch");expect("9,500.25");
+            check("!/Amani|185,000|L-001/.test(document.querySelector('#app').innerHTML)",
+                "Previous member still visible");
             tap("loans");expect("No active loans.");
             tap("account");tap("logout");expect("Explore demo account");
             results.putString("portal","passed");

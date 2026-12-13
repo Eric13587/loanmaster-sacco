@@ -1,13 +1,19 @@
 package ke.kabete.loanmaster;
 
 import android.app.Activity;
+import android.content.res.Configuration;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.print.PrintManager;
+import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowManager;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputConnection;
 import android.webkit.*;
+import android.widget.FrameLayout;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -17,15 +23,36 @@ import java.util.Collections;
 /** Local assets only. No external navigation, file URLs, JS bridge or disk sessions. */
 public final class MainActivity extends Activity {
     private static final String HOST = "appassets.androidplatform.net";
+    private static final long BACKGROUND_LIMIT_MS = 60_000L;
+    private FrameLayout hostView;
     private WebView web;
+    private boolean demo;
+    private long stoppedAt;
 
     @Override protected void onCreate(Bundle saved) {
+        // WebView derives prefers-color-scheme from the host Activity's theme.
+        boolean dark = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
+            == Configuration.UI_MODE_NIGHT_YES;
+        if (dark) setTheme(android.R.style.Theme_Material_NoActionBar);
         super.onCreate(saved);
-        if (!getPackageName().endsWith(".demo")) {
+        demo = getPackageName().endsWith(".demo");
+        if (!demo) {
             getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         }
-        web = new WebView(this);
+        hostView = new FrameLayout(this);
+        hostView.setBackgroundColor(dark ? 0xff0c1b28 : 0xffffffff);
+        web = new WebView(this) {
+            @Override public InputConnection onCreateInputConnection(EditorInfo info) {
+                InputConnection connection = super.onCreateInputConnection(info);
+                info.imeOptions |= EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING;
+                return connection;
+            }
+        };
         web.setSaveEnabled(false);
+        web.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
+        if (Build.VERSION.SDK_INT >= 29) {
+            web.setImportantForContentCapture(View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS);
+        }
         WebSettings settings = web.getSettings();
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
@@ -35,9 +62,12 @@ public final class MainActivity extends Activity {
         CookieManager.getInstance().setAcceptCookie(false);
         if (Build.VERSION.SDK_INT >= 30) {
             getWindow().setDecorFitsSystemWindows(false);
-            web.setOnApplyWindowInsetsListener((view,insets) -> {
+            // Inset the WebView's viewport itself. Padding a WebView can leave
+            // position:fixed controls underneath gesture bars and the IME.
+            hostView.setOnApplyWindowInsetsListener((view,insets) -> {
                 android.graphics.Insets edges = insets.getInsets(WindowInsets.Type.systemBars()
-                    | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
+                    | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime()
+                    | WindowInsets.Type.mandatorySystemGestures());
                 view.setPadding(edges.left,edges.top,edges.right,edges.bottom);
                 return WindowInsets.CONSUMED;
             });
@@ -45,9 +75,14 @@ public final class MainActivity extends Activity {
         web.setWebViewClient(new WebViewClient() {
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest req) {
                 if (req.isForMainFrame() && req.getUrl().toString().equals("https://" + HOST + "/print")) {
-                    PrintManager manager = getSystemService(PrintManager.class);
-                    if (manager != null) manager.print("Member statement",
-                        view.createPrintDocumentAdapter("Member statement"), null);
+                    // A queued print request must not survive hiding or signing out.
+                    view.evaluateJavascript("!!(document.querySelector('#statement') && " +
+                        "document.querySelector('[data-go=print]:enabled'))", result -> {
+                        if (!"true".equals(result) || isFinishing() || isDestroyed()) return;
+                        PrintManager manager = getSystemService(PrintManager.class);
+                        if (manager != null) manager.print("Member statement",
+                            view.createPrintDocumentAdapter("Member statement"), null);
+                    });
                 }
                 return true;
             }
@@ -55,7 +90,7 @@ public final class MainActivity extends Activity {
                 Uri uri = req.getUrl();
                 // loadDataWithBaseURL starts with a data: document. Let WebView
                 // read its embedded HTML and icon without a network request.
-                if (getPackageName().endsWith(".demo") && "data".equals(uri.getScheme())) return null;
+                if (demo) return "data".equals(uri.getScheme()) ? null : denied();
                 if (!"https".equals(uri.getScheme())) return denied();
                 String host = uri.getAuthority();
                 if (("firestore.googleapis.com".equals(host) ||
@@ -83,19 +118,18 @@ public final class MainActivity extends Activity {
                     Collections.emptyMap(), new ByteArrayInputStream(new byte[0]));
             }
         });
-        setContentView(web);
+        hostView.addView(web);
+        setContentView(hostView);
         if (Build.VERSION.SDK_INT >= 33) {
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
                 android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::portalBack);
         }
         if (Build.VERSION.SDK_INT >= 30) {
-            getWindow().getInsetsController().setSystemBarsAppearance(
-                android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS |
-                android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS,
-                android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS |
-                android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
+            int lightBars = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS |
+                android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+            getWindow().getInsetsController().setSystemBarsAppearance(dark ? 0 : lightBars, lightBars);
         }
-        if (getPackageName().endsWith(".demo")) {
+        if (demo) {
             // No INTERNET permission. Render one embedded page without requests.
             try (InputStream in = getAssets().open("LoanMaster-Demo.html")) {
                 ByteArrayOutputStream bytes = new ByteArrayOutputStream();
@@ -109,6 +143,28 @@ public final class MainActivity extends Activity {
             web.loadUrl("https://" + HOST + "/index.html");
         }
     }
+    @Override protected void onStart() {
+        super.onStart();
+        // The JS clock may have been suspended. Discard the entire live
+        // renderer before it can display the old account on a late return.
+        if (stoppedAt != 0 && SystemClock.elapsedRealtime() - stoppedAt >= BACKGROUND_LIMIT_MS) {
+            web.setVisibility(View.INVISIBLE);
+            recreate();
+        }
+        stoppedAt = 0;
+    }
+    @Override protected void onResume() {
+        super.onResume();
+        web.onResume();
+    }
+    @Override protected void onPause() {
+        web.onPause();
+        super.onPause();
+    }
+    @Override protected void onStop() {
+        if (!demo) stoppedAt = SystemClock.elapsedRealtime();
+        super.onStop();
+    }
     private void portalBack() {
         web.evaluateJavascript("typeof window.portalBack === 'function' && window.portalBack()", result -> {
             if (!"true".equals(result) && !isFinishing() && !isDestroyed()) moveTaskToBack(true);
@@ -117,6 +173,7 @@ public final class MainActivity extends Activity {
     @Override public void onBackPressed() { portalBack(); }
     @Override protected void onDestroy() {
         web.stopLoading();
+        hostView.removeView(web);
         web.destroy();
         super.onDestroy();
     }
