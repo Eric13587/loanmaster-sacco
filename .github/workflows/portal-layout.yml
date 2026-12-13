@@ -1,0 +1,27 @@
+name: Portal layout
+on:
+  push:
+    branches: [feature/member-portal]
+    paths: ['mobile/web/**', 'mobile/tests/layout.mjs', '.github/workflows/portal-layout.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  layout:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - run: npm install --no-save --no-audit --no-fund playwright-core@1.57.0
+      - run: node build.mjs && node offline.mjs && node tests/layout.mjs
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: Demo-screens
+          path: mobile/build/screens
