@@ -37,7 +37,7 @@ small,.muted,footer,.asof{font-size:.82rem;color:var(--muted);font-weight:450}
 small{display:block;line-height:1.4}
 strong,b{font-weight:680}
 .i{flex:none;width:21px;height:21px;fill:none;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round;stroke-width:1.85}
-.shell,.welcome{width:100%;margin:0 auto;max-width:590px;padding-inline:clamp(12px,4.5vw,24px);container-type:inline-size}
+.shell,.welcome{width:100%;margin:0 auto;max-width:590px;padding:0 16px;padding-inline:clamp(12px,4.5vw,24px);container-type:inline-size}
 .shell{padding-bottom:calc(6.75rem + env(safe-area-inset-bottom))}
 header,.title,.heading,.between,.pair,.asof,.tools,.actions,.helper,.brand,.row,.chip,.tag,.delta,.ranges,.search,.identity,.message{display:flex;align-items:center}
 header,.heading,.between,.pair,.actions{justify-content:space-between;gap:10px}
@@ -210,17 +210,90 @@ nav [aria-current]{color:var(--brand)}
 nav [aria-current] b{font-weight:760}
 nav [aria-current] span{background:var(--mint)}
 nav [aria-current] .i{stroke-width:2.25}
-nav .short,.printOnly{display:none}
-#statement h2{font-size:1.2rem}
-#statement p{font-size:.9rem}
-.subtotal{border-top:1px solid var(--line);margin:16px 0;padding-top:15px}
-#statement table{margin-top:12px;border-collapse:collapse;width:100%;table-layout:fixed;font-size:.82rem}
-th,td{vertical-align:top;text-align:left;padding:10px 3px;border-bottom:1px solid var(--line)}
-th{background:var(--tint);color:var(--muted)}
-th:first-child{width:27%}
-td:last-child,th:last-child{text-align:right;width:30%;font-weight:620}
-
-
+nav .short,.folio{display:none}
+#statement h2{font-size:1.17rem}
+.letterhead{border-bottom:2px solid var(--brand);padding-bottom:14px;font-size:.9rem}
+.letterhead>div+div{margin-top:12px;color:var(--muted)}
+.letterhead strong{color:var(--ink)}
+.bookTitle,.band{display:flex;align-items:baseline;justify-content:space-between;gap:4px 12px;flex-wrap:wrap}
+.bookTitle{margin:15px 0 12px}
+.bookTitle span,#statement p{font-size:.8rem;color:var(--muted)}
+.bookLinks{display:grid;grid-template-columns:1fr 1fr;gap:5px;margin-bottom:14px}
+.bookLinks button{justify-content:flex-start;padding:3px 8px;border-radius:9px;font-size:.8rem;color:var(--brand);background:var(--tint)}
+.bookLinks .i{width:17px;height:17px}
+@supports not (container-type:inline-size){.bookLinks .i{margin-right:7px}.bookLinks{grid-template-columns:1fr}}
+.books section{margin-bottom:22px}
+.book{border-collapse:collapse;width:100%;font-size:.82rem}
+.book th,.book td{vertical-align:baseline;text-align:left}
+.book th{padding:0}
+.band{font-size:.94rem;padding:10px;border-radius:9px 9px 0 0;color:white;background:#006b60;break-after:avoid}
+.loanBooks .band{background:#153c5b}
+#book-christmas .band{background:#82500c}
+#book-benevolent .band{background:#5d4aa8}
+.band span{font-size:.8em;font-weight:500}
+.book th[scope],.book td{padding:8px 4px;border-bottom:1px solid var(--line)}
+.book th[scope]{font-size:.93em;background:var(--tint);color:var(--muted)}
+.book tr>:nth-child(n+3){text-align:right}
+.book td:last-child{font-weight:650}
+.book tbody tr:nth-child(even){background:var(--bg)}
+.bookFoot{padding:5px 7px;background:var(--tint);break-inside:avoid;border-radius:0 0 8px 8px}
+.loanBook+.loanBook,.bookFoot+.bookFoot,.loanBook+.bookFoot{margin-top:12px}
+.bookFoot+.bookFoot{padding:10px;border-radius:8px;font-size:.88rem;border-left:3px solid var(--brand);background:var(--surface)}
+.bookFoot .pair{margin:4px 0;font-size:.83rem}
+.bookFoot .pair:last-child span{font-weight:670;color:var(--ink)}
+@media screen{
+  #statement section{container-type:inline-size}
+  .books{display:flex;flex-direction:column}
+  .books>div{display:contents}
+  #book-christmas{order:1}
+  #book-benevolent{order:2}
+  /* Phones and legacy WebViews get stacked date and entry cells by default. */
+  .book,.book thead,.book tbody,.book th[colspan]{display:block}
+  .book thead tr:first-child{display:block}
+  .book tr:not(:first-child),.book tbody tr{display:grid;grid-template-columns:36% 30% 34%;align-items:center}
+  .book td,.book th[scope]{border:none;padding:0 3px}
+  .book th[scope]{padding:7px 3px}
+  .book tr{border-bottom:1px solid var(--line)}
+  .book tbody tr{padding:9px 0}
+  .book tr>:first-child{grid-area:1/1}
+  .book tr>:nth-child(2){grid-area:2/1;font-size:.91em;color:var(--muted)}
+  .book tr>:nth-child(3){grid-area:1/2/3}
+  .book tr>:nth-child(4){grid-area:1/3/3}
+  .book th[scope]:nth-child(2),.credit td:empty,.credit th[scope]:nth-child(n+4){display:none}
+  .book th[scope]:first-child:after{content:" / Entry"}
+  .credit tr:not(:first-child),.credit tbody tr{grid-template-columns:58% 42%}
+  .credit tr>:nth-child(n+3){grid-area:1/2/3}
+  .credit th[scope]:nth-child(3){font-size:0}
+  .credit th[scope]:nth-child(3):after{content:"Amount";font-size:.76rem}
+  .book thead tr{background:var(--tint)}
+  @container (min-width:29rem){
+    .book,.book thead,.book tbody,.book thead tr:first-child,.book tr:not(:first-child),
+    .book tbody tr,.book th[colspan],.book th[scope]:nth-child(n),.credit td:empty{display:revert}
+    .book{table-layout:fixed}
+    .book th[scope]:first-child{width:24%}
+    .credit th[scope]:first-child{width:21%}
+    .book th[scope]:first-child:after,.credit th[scope]:nth-child(3):after{content:none}
+    .credit th[scope]:nth-child(3){font-size:.93em}
+    .book tr>:nth-child(2){font-size:inherit}
+    .book td,.book th[scope]{padding:8px 4px}
+  }
+  @container (max-width:19rem){
+    .bookLinks{grid-template-columns:minmax(0,1fr)}
+    .book:not(.credit) tr:not(:first-child),.book:not(.credit) tbody tr{grid-template-columns:1fr 1fr}
+    .book:not(.credit) th[scope]:first-child{display:none}
+    .book:not(.credit) tbody tr>:first-child{grid-area:1/1}
+    .book:not(.credit) tbody tr>:nth-child(2){grid-area:1/2;text-align:right}
+    .book:not(.credit) tr>:nth-child(3){grid-area:2/1;text-align:left}
+    .book:not(.credit) tr>:nth-child(4){grid-area:2/2}
+  }
+  @container (min-width:43rem){
+    .books{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px}
+    .books>div{display:block}
+    .bookLinks{display:none}
+    .letterhead{display:flex;align-items:end;justify-content:space-between;gap:20px}
+    .letterhead>div+div{text-align:right;margin:0}
+  }
+}
 @container (max-width:20.5rem){
   .row{gap:8px;font-size:.855rem;padding:12px 10px}
   .row .chip{width:33px;height:33px}
@@ -282,6 +355,7 @@ td:last-child,th:last-child{text-align:right;width:30%;font-weight:620}
 }
 @media(min-width:740px){
   .shell:has(.columns){max-width:980px}
+  .shell:has(.books){max-width:1060px}
   .columns{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px;align-items:start}
   .columns>div{container-type:inline-size}
   .columns>div+div>.heading:first-child{margin-top:0}
@@ -318,28 +392,39 @@ td:last-child,th:last-child{text-align:right;width:30%;font-weight:620}
   nav [aria-current],.ranges [aria-pressed=true]{text-decoration:underline}
 }
 @media print{
-  @page{size:A4;margin:14mm;
-    @bottom-right{content:"LoanMaster  ·  " counter(page) " / " counter(pages);font:9pt system-ui;color:#506778}
+  @page{size:A4;margin:11mm 10mm 14mm;
+    @bottom-left{content:var(--folio,"LoanMaster");font:8.5pt sans-serif;color:#506778}
+    @bottom-right{content:counter(page) " / " counter(pages);font:9pt sans-serif;color:#506778}
   }
-  :root{color-scheme:light!important;font-size:11pt}
+  :root{color-scheme:light!important;font:10pt/1.24 "Liberation Sans",sans-serif!important;
+    --ink:#132f45;--line:#d0dee4;--muted:#40586a;--brand:#006759;--bg:#f5f8fa;--tint:#eaf1f5;--surface:white}
   body,.shell,#statement{background:white!important;max-width:none!important;margin:0;padding:0;border:0;box-shadow:none;container-type:normal}
-  header,nav,.page>:not(#statement),.welcome,.progress{display:none!important}
+  header,nav,.page>:not(#statement),.welcome,.progress,.bookLinks{display:none!important}
   .page{margin:0;animation:none!important}
-  #statement,#statement *{color:#132f45!important;border-color:#acbdc9;background:white}
-  #statement h2,#statement h3{break-after:avoid}
-  #statement h2{font-size:17pt}
-  #statement .eyebrow{font-size:9pt;color:#006759!important}
-  #statement .pair,#statement p{font-size:10pt}
-  .summaries:has(.subtotal:only-child){display:block}
-  .summaries{display:grid;grid-template-columns:1fr 1fr;gap:0 8mm}
-  .subtotal,tr,.pair{break-inside:avoid}
-  .subtotal{margin:0 0 13px;padding-top:9px}
-  #statement table{font-size:10pt;margin-top:5px}
+  #statement{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  .letterhead{display:flex;align-items:end;justify-content:space-between;gap:7mm;padding-bottom:8pt;font-size:10pt}
+  .letterhead>div+div{text-align:right;margin:0}
+  #statement h2{font-size:15pt}
+  #statement .eyebrow{font-size:8pt;margin-bottom:4pt}
+  .bookTitle{margin:9pt 0 7pt;break-after:avoid}
+  .bookTitle span,#statement p{font-size:9pt}
+  #statement p{margin:5pt 0;line-height:1.25}
+  .books{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6mm;align-items:start}
+  .books section{margin-bottom:7pt}
+  .book{font-size:9pt;line-height:1.12}
   thead{display:table-header-group;break-inside:avoid}
-  th,td{padding:6px}
-  th:first-child{width:21%}
-  th:last-child,td:last-child{width:23%}
-  .printOnly{display:table-row}
-  .printOnly th{width:auto;text-align:left;font-size:9pt;color:#006759!important;border-top:2px solid #006759}
-  .pair{margin:5px 0}
+  tr,.pair,.letterhead,.band{break-inside:avoid}
+  .book tbody tr:last-child{break-after:avoid}
+  .band{font-size:10pt;padding:4pt;border-radius:0;gap:3pt}
+  .band span{font-size:8.5pt}
+  .book th[scope],.book td{padding:2.5pt 2pt}
+  .compact .book th[scope],.compact .book td{padding:1pt 2pt}
+  /* Only keep shorter tables together. An oversized unbreakable group
+     can leave a blank first page in Chromium. */
+  :is(.loanBook,.books section:not(.loanBooks)):not(:has(tbody tr:nth-child(31))){break-inside:avoid}
+  .book td span{color:var(--ink)}
+  .bookFoot,.bookFoot+.bookFoot{padding:3pt 4pt;border-radius:0;font-size:9pt}
+  .bookFoot .pair{margin:2pt 0;font-size:9pt}
+  .bookFoot .pair span{color:var(--ink)}
+  .loanBook+.loanBook,.bookFoot+.bookFoot,.loanBook+.bookFoot{margin-top:7pt}
 }

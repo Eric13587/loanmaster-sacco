@@ -1,4 +1,4 @@
-import { loanPosting, scheduleGroup, loanState, compareMonth, categoryTotals, filterError, isPartial, labels, day, month, stamp, today, number, money, months, periodRange, isPayment, titleOf, effect, fundTotals, series, loanTotals, schedule, filtered } from "./model.js";
+import { statementBooks, loanPosting, scheduleGroup, loanState, compareMonth, categoryTotals, filterError, isPartial, labels, day, month, stamp, today, number, money, months, periodRange, isPayment, titleOf, effect, fundTotals, series, loanTotals, schedule, filtered } from "./model.js";
 // All ledger and account text is untrusted, including the office's own entries.
 export const esc = value => String(value).replace(/[&<>"']/g, c=>({
   "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"
@@ -77,7 +77,7 @@ const art=`<svg class="scape" aria-hidden="true" viewBox="0 0 390 248" preserveA
 
 
 const brand=demo=>`<div class="brand"><img src="./mark.svg" alt="" width="38" height="38">
-  <div>LoanMaster<small>Kabete Welfare${demo?" · Demo 3":""}</small></div></div>`;
+  <div>LoanMaster<small>Kabete Welfare${demo?" · Demo 3.1":""}</small></div></div>`;
 const privacyButton=hidden=>round("privacy",hidden?"Reveal balances":"Hide personal details",hidden?"hide":"show");
 const noticeBox=(notice,error=false)=>notice?`<p class="message ${error?"warn":""}" role="${error?"alert":"status"}">${icon(error?"info":"check")}<span>${esc(notice)}</span></p>`:"";
 function passwordInput(confirm,register) {
@@ -396,6 +396,56 @@ function detail({snapshot:s,entryId,issue}) {
     <button class="outline" data-go="issue">${icon("info")} Prepare a query for the treasurer</button>
     ${link("related","View this month’s activity","activity")}`;
 }
+// Keep the book title and column labels together when a long table continues.
+function postingTable(title,caption,columns,body,loan=false) {
+  return `<table class="book${loan?" credit":""}" aria-label="${title}">
+    <thead><tr><th colspan="${columns.length}"><div class="band"><strong>${title}</strong><span>${caption}</span></div></th></tr>
+    <tr>${columns.map(label=>`<th scope="col">${label}</th>`).join("")}</tr></thead>
+    <tbody>${body}</tbody></table>`;
+}
+function loanBook({rows,ref,paid,charged}) {
+  const types={"Loan Issued":"Issued","Loan Top-Up":"Top-up","Loan Restructure":"Restructure",
+    "Interest Charged":"Interest","Loan Settled":"Settlement","Repayment":"Repayment"};
+  const body=rows.map(e=>{
+    const column=isPayment(e)?2:e.type==="Interest Charged"?1:0;
+    return `<tr><td>${day(e.date)}</td><td>${types[e.type]}</td>${[0,1,2].map(i=>
+      `<td>${i===column?valueOf(e,true):""}</td>`).join("")}</tr>`;
+  }).join("");
+  return '<div class="loanBook">'+postingTable("Loan · "+esc(ref),"KSh",["Date","Entry","Added","Interest","Paid"],body,true)+
+    `<div class="bookFoot">${pair("Interest charged",money(charged))}${pair("Paid",money(paid))}</div></div>`;
+}
+function loanSection(s,dates,loans) {
+  const current=dates[1]===s.through;
+  return `<section class="loanBooks" tabindex="-1" id="book-loans" aria-label="Loans">
+    ${loans.length?loans.map(loanBook).join(""):'<h3 class="band">Loans</h3><p>No loan postings in this period.</p>'}
+    ${loans.length>1?`<div class="bookFoot"><strong>All loans</strong>${totals(s,"loans",dates)}</div>`:""}
+    ${current?`<div class="bookFoot"><strong>Loan balance on ${day(s.through)}</strong>
+      ${pair("With charged interest",money(s.net))}${pair("Including future interest",money(s.gross))}</div>`:
+      '<p>The office supplies no historical loan balance.</p>'}
+    ${loans.length?"<p>Repayments and settlements reduce debt.</p>":""}
+  </section>`;
+}
+function fundBook({account,totals:t,rows}) {
+  const pool=account==="benevolent";
+  const heading=labels[account];
+  const opening=(pool?"Earlier contributions":"Opening balance")+" · "+money(t.open);
+  const body=rows.map(({e,close})=>{
+    const entry=pool&&e.type==="Withdrawal"?"Welfare payout":e.type;
+    const balance=close===undefined?"":(close<0?"−":"")+number(close);
+    return `<tr><td>${day(e.date)}</td><td>${entry}</td><td>${valueOf(e,true)}</td><td>${balance}</td></tr>`;
+  }).join("");
+  return `<section tabindex="-1" id="book-${account}" aria-label="${heading}">
+    ${rows.length?postingTable(heading,opening,["Date","Entry","Amount",pool?"Contributed":"Day close"],body):
+      `<div class="band"><strong>${heading}</strong><span>${opening}</span></div><p>No postings in this period.</p>`}
+    <div class="bookFoot">
+      ${rows.length?pair(pool?"Contributions":"Deposits",money(t.incoming))+
+        (t.interest?pair(pool?"Pool interest":"Interest",money(t.interest)):"")+
+        pair(pool?"Paid from the pool":"Withdrawals",money(t.outgoing)):""}
+      ${pair(pool?"Contributions to date":"Closing balance",money(t.close))}
+    </div>
+    ${pool?"<p>Welfare payouts come from the shared pool and leave personal contributions unchanged.</p>":""}
+  </section>`;
+}
 function statement({snapshot:s,demo,reportFund:fund="",reportMonth:period="",reportFrom="",reportTo="",reportAdvanced,carried}) {
   const key=period||[reportFrom,reportTo];
   const dates=periodRange(s,key);
@@ -409,28 +459,36 @@ function statement({snapshot:s,demo,reportFund:fund="",reportMonth:period="",rep
     ${dates?`<button class="primary" data-go="print">${icon("download")} Print or save PDF</button>
     <p class="muted">A saved PDF stays on this device after sign-out.</p>`:noticeBox("History unavailable. Choose dates in order within "+rangeText(s,"")+".",true)}</section>`;
   if(!dates) return controls;
-  const items=filtered(s,{filter:fund,from:dates[0],to:dates[1],order:"old"});
-  const sections=fund?[fund]:Object.keys(labels);
-  const summary=sections.map(f=>`<section class="subtotal"><h3>${labels[f]}</h3>${totals(s,f,key)}</section>`).join("");
+  const {count,loans,funds}=statementBooks(s,fund,dates);
   const title=labels[fund]||"All accounts";
   const record=demo?"Demo · Fictional data":"Member statement";
-  const hasLoans=sections.includes("loans");
+  const credit=!fund||fund==="loans"?loanSection(s,dates,loans):"";
+  let layout=credit;
+  if(fund && funds.has(fund)) layout=fundBook(funds.get(fund));
+  // Keep loans and savings opposite one another on paper. Place the smaller
+  // funds under the shorter column, especially for multiple loan references.
+  if(!fund) {
+    const [savings,christmas,pool]=[...funds.values()].map(fundBook);
+    const loanLines=loans.reduce((n,loan)=>n+loan.rows.length+5,0);
+    const fundLines=account=>funds.get(account).rows.length+6;
+    const groupFunds=loanLines>=fundLines("savings")+fundLines("christmas");
+    // Use tighter spacing when it saves a sheet for a typical annual statement.
+    const compact=count>=45 && count<=70;
+    layout=`<div class="books${compact?" compact":""}"><div>${credit}${groupFunds?"":christmas}</div>
+      <div>${savings}${groupFunds?christmas:""}${pool}</div></div>`;
+  }
   return controls+`<section id="statement" class="panel details">
-    <div class="eyebrow">LoanMaster · ${record}</div>
-    <h2>Kabete Welfare Staff Association</h2>
-    <p><strong>${esc(s.name)} · ${title}</strong><br>${coverage(s,key)}</p>
-    <div class="summaries">${summary}
-    ${hasLoans&&dates[1]===s.through?`<section class="subtotal"><h3>Loan balance on ${day(s.through)}</h3>
-     ${pair("With charged interest",money(s.net))}${pair("Including future interest",money(s.gross))}</section>`:""}</div>
-    ${hasLoans?`<p>Repayments and settlements reduce debt. ${dates[1]!==s.through?"The office supplies no historical loan balance.":""}</p>`:""}
-    ${sections.includes("benevolent")?"<p>Welfare payouts come from the shared pool and leave personal contributions unchanged.</p>":""}
-    <h3>Posted transactions (${items.length})</h3>
-    ${items.length?`<table><thead>
-      <tr class="printOnly"><th colspan="3">LoanMaster · ${record} · ${title} · ${rangeText(s,key)}</th></tr>
-      <tr><th scope="col">Date</th><th scope="col">Entry</th><th scope="col">KSh</th></tr></thead><tbody>
-      ${items.map(({e})=>`<tr><td>${day(e.date)}</td><td>${esc(titleOf(e))}${e.ref?" · "+esc(e.ref):""}</td><td>${valueOf(e,true)}</td></tr>`).join("")}
-    </tbody></table>`:'<p>No transactions for this selection.</p>'}
-    </section>`;
+    <div class="folio">LoanMaster · ${record} · ${title} · ${rangeText(s,key)}</div>
+    <div class="letterhead">
+      <div><div class="eyebrow">LoanMaster · ${record}</div><h2>Kabete Welfare Staff Association</h2></div>
+      <div><strong>${esc(s.name)} · ${title}</strong><br>${coverage(s,key)}</div>
+    </div>
+    <div class="bookTitle"><h3>Posted transactions (${count})</h3><span>Amounts in KSh</span></div>
+    ${count?"":"<p>No transactions for this selection.</p>"}
+    ${fund?"":`<div class="bookLinks">${["loans","savings","christmas","benevolent"].map(account=>
+      `<button data-go="book" data-id="${account}" aria-controls="book-${account}">${icon(account)}${labels[account]}</button>`).join("")}</div>`}
+    ${layout}
+  </section>`;
 }
 function profile({snapshot:s,demo,session,updated,checked,theme="auto"}) {
   return `<section class="identity">${chip("account")}<div><h2>${esc(s.name)}</h2>

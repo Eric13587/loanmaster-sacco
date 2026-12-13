@@ -72,7 +72,14 @@ document.addEventListener("visibilitychange",()=>{
   }
 });
 window.addEventListener("pagehide",()=>{if(!state.demo) leave();});
-window.addEventListener("beforeprint",expired);
+// Print margins inherit from the document root. Never carry the selected
+// period beyond the print job or copy member names or balances into styles.
+window.addEventListener("beforeprint",()=>{
+  expired();
+  const text=app.querySelector("#statement .folio")?.textContent;
+  document.documentElement.style.setProperty("--folio",JSON.stringify(text||"LoanMaster"));
+});
+window.addEventListener("afterprint",()=>document.documentElement.style.removeProperty("--folio"));
 function touch(){if(!document.hidden&&!expired()) lastUse=Date.now();}
 for(const event of ["pointerdown","keydown","scroll"]) document.addEventListener(event,touch,{passive:true});
 
@@ -275,6 +282,12 @@ app.addEventListener("click",event=>{
   }
   if(go==="refresh"&&(live()||state.snapshot)) return reload();
   if(!state.snapshot) return;
+  if(go==="book"&&!state.hide&&state.page==="statement") {
+    const book=document.getElementById("book-"+action.id);
+    book?.focus({preventScroll:true});
+    book?.scrollIntoView({block:"start"});
+    return;
+  }
   if(go==="print"&&!state.hide&&state.page==="statement") {
     if(!periodRange(state.snapshot,state.reportMonth||[state.reportFrom,state.reportTo])) return;
     if(android) location.href="/print";
@@ -297,7 +310,7 @@ app.addEventListener("click",event=>{
     return;
   }
   if(go==="resetDates") {Object.assign(state,resetReport());return render(false);}
-  if(go==="remove"&&Object.hasOwn(defaults(),action.key)) {
+  if(go==="remove"&&Object.prototype.hasOwnProperty.call(defaults(),action.key)) {
     state[action.key]="";
     state.limit=12;
     return render(false);

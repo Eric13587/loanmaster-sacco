@@ -14,7 +14,7 @@ mkdir -p "$tmp/res/drawable-nodpi" "$tmp/classes" "$tmp/dex"
 cp web/icon-192.png "$tmp/res/drawable-nodpi/icon.png"
 assets=dist
 name=LoanMaster-Demo
-demo_package=ke.kabete.loanmaster.v3.demo
+demo_package=ke.kabete.loanmaster.v31.demo
 sources=(android/MainActivity.java)
 if [ "$#" -eq 0 ]; then
   node offline.mjs
@@ -23,7 +23,7 @@ if [ "$#" -eq 0 ]; then
   cp build/LoanMaster-Demo.html "$assets/"
   sed -e '/android.permission.INTERNET/d' \
     -e "s/package=\"ke.kabete.loanmaster\"/package=\"$demo_package\"/" \
-    -e 's/android:label="LoanMaster"/android:label="LoanMaster Demo 3"/' \
+    -e 's/android:label="LoanMaster"/android:label="LoanMaster Demo 3.1"/' \
     android/AndroidManifest.xml > "$tmp/AndroidManifest.xml"
   if [ "${PORTAL_TEST:-0}" = 1 ]; then
     name=LoanMaster-Test
@@ -60,8 +60,8 @@ apk="$tmp/$name.apk"
   --out "$apk" "$tmp/aligned.apk"
 "$tools/apksigner" verify --verbose "$apk"
 info=$("$tools/aapt" dump badging "$apk")
-grep -F "package: name='$demo_package' versionCode='3' versionName='0.3.0'" <<<"$info"
-grep -F "application-label:'LoanMaster Demo 3'" <<<"$info"
+grep -F "package: name='$demo_package' versionCode='4' versionName='0.3.1'" <<<"$info"
+grep -F "application-label:'LoanMaster Demo 3.1'" <<<"$info"
 grep -F "launchable-activity: name='ke.kabete.loanmaster.MainActivity'" <<<"$info"
 manifest=$("$tools/aapt" dump xmltree "$apk" AndroidManifest.xml)
 if grep -F "android.permission.INTERNET" <<<"$manifest"; then

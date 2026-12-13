@@ -13,9 +13,9 @@ if ! [[ "$serial" =~ ^emulator-[0-9]+$ ]] ||
   echo "Set ANDROID_SERIAL to one fresh disposable Android emulator." >&2
   exit 1
 fi
-package=ke.kabete.loanmaster.v3.demo
+package=ke.kabete.loanmaster.v31.demo
 if adb -s "$serial" shell pm path "$package" | grep '^package:' >/dev/null; then
-  echo "This emulator already has Demo 3. Use a fresh emulator." >&2
+  echo "This emulator already has Demo 3.1. Use a fresh emulator." >&2
   exit 1
 fi
 PORTAL_TEST=1 bash android/build.sh

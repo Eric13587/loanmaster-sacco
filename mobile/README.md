@@ -2,7 +2,7 @@
 
 Members can review their savings, loans, Christmas savings, pooled welfare contributions and the last twelve calendar months of postings. They can print a statement or save it as a PDF. The Android app bundles the same interface as the installable web app. Neither edition can edit the journal.
 
-[Demo 3 review and handover](REVIEW-V3.md) covers the changes since the [Demo 2 review](REVIEW.md), measured results and remaining checks.
+[Test with your Firebase account](FIREBASE-TESTING.md) walks through a separate project, two fictional members and the desktop approval process. See the [Demo 3.1 statement review](REVIEW-V31.md) for the latest changes and the [Demo 3 review](REVIEW-V3.md) for the earlier release.
 
 ## Try the offline demo
 
@@ -12,7 +12,7 @@ Use `build/LoanMaster-Demo.html` in a current browser or install `build/LoanMast
 - Open **Personal savings**, Christmas or Benevolent. Tap or drag the chart, use the arrow keys or choose a month. The figures, comparison and posted entries follow that selection. **View statement** carries the month and account into a printable statement.
 - **Loans** explains the next scheduled amount and lists the loans behind it. Compare the plan with posted entries. **Activity** supports search, date and amount intervals, reference, type and order. Use a matching minimum and maximum for an exact amount.
 - Open an entry and choose **Prepare a query for the treasurer**. This prepares a short local preview without copying or sending anything.
-- **Statement** accepts an account and a month or custom dates. Only the account and period carry over from Activity. **Print or save PDF** uses the system print service. A saved PDF remains on the device.
+- **Statement** accepts an account and a month or custom dates. Only the account and period carry over from Activity. Tap an account to jump to its entries. Each loan reference has its own table. The last posting each day shows the closing savings balance or cumulative personal contributions. **Print or save PDF** uses the system print service. A saved PDF remains on the device.
 - The eye in the top bar hides the entire record. Sign out before handing over a shared phone. **Account** explains the publication dates and lets you choose the system, light or dark theme.
 
 To build from a checkout on Linux, use Node 22.22 or newer. For the APK, also install JDK 21, Android SDK platform 36 and build tools 36.1.0. Set `ANDROID_HOME` to the SDK folder.
@@ -25,13 +25,13 @@ node tests/portal.test.mjs
 node tests/ledger-v3.mjs
 bash android/build.sh
 adb devices -l
-# Set ANDROID_SERIAL to the authorised device and confirm Demo 3 is absent.
-adb -s "$ANDROID_SERIAL" shell pm path ke.kabete.loanmaster.v3.demo
+# Set ANDROID_SERIAL to the authorised device and confirm Demo 3.1 is absent.
+adb -s "$ANDROID_SERIAL" shell pm path ke.kabete.loanmaster.v31.demo
 adb -s "$ANDROID_SERIAL" install --no-incremental build/LoanMaster-Demo.apk
-adb -s "$ANDROID_SERIAL" shell am start -n ke.kabete.loanmaster.v3.demo/ke.kabete.loanmaster.MainActivity
+adb -s "$ANDROID_SERIAL" shell am start -n ke.kabete.loanmaster.v31.demo/ke.kabete.loanmaster.MainActivity
 ```
 
-Demo 3 has a separate Android package and can sit alongside Demo 2. Each build uses a fresh disposable signing key. Keep the installed APK for redistribution. A separately rebuilt APK cannot update an installed copy in place. Keep the association's signing key out of this repository. The demo and release use separate package names.
+Demo 3.1 has a separate Android package and can sit alongside Demo 2 and Demo 3. Each build uses a fresh disposable signing key. Keep the installed APK for redistribution. A separately rebuilt APK cannot update an installed copy in place. Keep the association's signing key out of this repository. The demo and release use separate package names.
 
 Both samples come from the same in-memory journal in `crates/core/examples/portal_demo.rs`. To regenerate them, run these commands from the repository root.
 
@@ -91,7 +91,7 @@ npm install --no-save --no-audit --no-fund playwright-core@1.57.0 firebase@12 @f
 node build.mjs && node offline.mjs
 node tests/layout.mjs && node tests/access.mjs
 node tests/session-v3.mjs && node tests/journeys-v3.mjs && node tests/cache-v3.mjs
-# With Poppler installed, check the three generated statements.
+# With Poppler installed, check the three statements and a long synthetic history.
 node tests/statements-v3.mjs
 ```
 

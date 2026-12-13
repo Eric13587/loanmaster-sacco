@@ -21,7 +21,7 @@ export function parseAmount(text) {
   const value=String(text).trim();
   if(!/^(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,2})?$/.test(value)) return null;
   const [whole,fraction=""]=value.split(".");
-  const cents=Number(whole.replaceAll(",","")+fraction.padEnd(2,"0"));
+  const cents=Number(whole.replace(/,/g,"")+fraction.padEnd(2,"0"));
   return Number.isSafeInteger(cents)?cents:null;
 }
 export function validDay(s) {
@@ -122,6 +122,37 @@ export function loanTotals(s,key="",ref="") {
     if(e.type==="Interest Charged") charged+=e.amount;
   }
   return {paid,charged};
+}
+
+// Group actual postings, including closed loans absent from the schedule.
+// The export has dates, not posting times. Only the last row for a given
+// fund and day gets a closing figure, regardless of other accounts' activity.
+export function statementBooks(s,fund,dates) {
+  const items=filtered(s,{filter:fund,from:dates[0],to:dates[1],order:"old"});
+  const loans=new Map(),funds=new Map();
+  for(const account of ["savings","christmas","benevolent"]) {
+    if(!fund || account===fund) funds.set(account,{account,totals:fundTotals(s,account,dates),rows:[]});
+  }
+  for(const {e} of items) {
+    if(e.account!=="loans") {
+      funds.get(e.account).rows.push({e});
+      continue;
+    }
+    if(!loans.has(e.ref)) loans.set(e.ref,{ref:e.ref,rows:[],paid:0,charged:0});
+    const loan=loans.get(e.ref);
+    loan.rows.push(e);
+    if(isPayment(e)) loan.paid+=e.amount;
+    if(e.type==="Interest Charged") loan.charged+=e.amount;
+  }
+  for(const {account,rows,totals} of funds.values()) {
+    let balance=totals.open;
+    rows.forEach((row,i)=>{
+      const {e}=row;
+      if(account!=="benevolent" || e.type==="Contribution") balance+=e.amount;
+      if(rows[i+1]?.e.date!==e.date) row.close=balance;
+    });
+  }
+  return {count:items.length,loans:[...loans.values()],funds};
 }
 export function loanState(loan,asOf) {
   if(loan.paused) return "paused";

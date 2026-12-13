@@ -6,8 +6,9 @@ import {checkSnapshot,firebase} from "../web/client.js";
 import {
   categoryTotals,compareMonth,filtered,filterError,fundTotals,isPartial,
   loanPosting,loanState,loanTotals,money,months,parseAmount,periodRange,
-  schedule,scheduleGroup,series,stamp,today
+  schedule,scheduleGroup,series,stamp,statementBooks,today
 } from "../web/model.js";
+import {dashboard} from "../web/view.js";
 
 const fixture=file=>checkSnapshot(JSON.parse(readFileSync(new URL("../web/"+file,import.meta.url))));
 const amani=fixture("demo.json"),zuri=fixture("second.json");
@@ -53,6 +54,29 @@ test("inclusive date ranges distinguish unsupported dates from known quiet perio
   const range={from:"2024-02-29",to:"2024-02-29",order:"old"};
   assert.deepEqual(filtered(short,range).map(({e})=>e.amount),[29,1000]);
   assert.equal(filterError(short,range),"");
+});
+
+test("statement groups preserve settled references, signed adjustments and end-of-day balances",()=>{
+  const ref='</th><img src=x>';
+  const loan=(ref,type,amount)=>({ref,account:"loans",type,amount,date:"2024-02-29"});
+  const s=checkSnapshot({...short,loans:[],benevolent:500,entries:[
+    ...short.entries,loan(ref,"Loan Settled",7575),loan("__proto__","Loan Top-Up",246),
+    loan(ref,"Interest Charged",-29),loan("__proto__","Loan Restructure",1100),
+    {account:"benevolent",type:"Contribution",amount:500,date:"2024-02-28"},
+    {account:"benevolent",type:"Withdrawal",amount:-12500,date:"2024-02-29"}
+  ]});
+  const dates=["2024-02-28","2024-02-29"];
+  const {count,loans,funds}=statementBooks(s,"",dates);
+  assert.equal(count,8);
+  assert.deepEqual(loans.map(l=>[l.ref,l.paid,l.charged,l.rows.length]),[[ref,7575,-29,2],["__proto__",0,0,2]]);
+  assert.deepEqual(funds.get("savings").rows.map(r=>[r.e.amount,r.close]),[[29,undefined],[1000,1029]]);
+  assert.deepEqual(funds.get("benevolent").rows.map(r=>r.close),[500,500]);
+  assert.equal(statementBooks(s,"loans",dates).funds.size,0);
+  assert.equal(statementBooks(s,"savings",dates).loans.length,0);
+  const page=dashboard({snapshot:s,page:"statement",demo:true,reportFrom:dates[0],reportTo:dates[1]});
+  assert.doesNotMatch(page,/<img src=x>|Loan balance on/);
+  assert.match(page,/Loan · &lt;\/th&gt;&lt;img src=x&gt;/);
+  assert.match(page,/−KSh 0.29/);
 });
 
 test("every statement interval reconciles to office closings without combining pooled payouts and savings",()=>{

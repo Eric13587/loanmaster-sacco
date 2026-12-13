@@ -112,9 +112,18 @@ try {
   await tap("resetDates");
   await field("reportFund").selectOption("");
   assert.equal(await p.locator("tbody tr").count(),58);
+  for(const fund of ["savings","loans","christmas","benevolent"]) {
+    await p.locator(`.bookLinks [data-id="${fund}"]`).click();
+    const target=p.locator("#book-"+fund);
+    assert.ok(await target.evaluate(e=>document.activeElement===e &&
+      e.getBoundingClientRect().top>=document.querySelector("header").getBoundingClientRect().bottom));
+    if(fund==="savings" || fund==="loans") await shot(p,"book-"+fund);
+  }
   await p.pdf({path:folder+"/member-statement.pdf",format:"A4",preferCSSPageSize:true});
+  assert.equal(await p.evaluate(()=>document.documentElement.style.getPropertyValue("--folio")),"");
   await tap("privacy");
   assert.doesNotMatch(await p.locator("main").innerHTML(),/5,000|Amani|L-001|data-go="print"|5,000.00/);
+  assert.equal(await p.locator(".bookLinks,.book,.folio").count(),0);
   await shot(p,"private");
   await tap("privacy");await tap("activity");await tap("clear");await tap("more");
   const target=p.locator(".entry").nth(16);
