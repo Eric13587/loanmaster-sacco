@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [ "main", "feature/professional-workflows", "release/v*.*.*" ]
+    branches: [ "main", "feature/professional-workflows", "feature/member-mobile-v3", "release/v*.*.*" ]
     tags: [ "v*.*.*" ]
   pull_request:
     branches: [ "main" ]
