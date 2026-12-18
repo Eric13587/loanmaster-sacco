@@ -20,7 +20,7 @@ use crate::db::ledger::NewEntry;
 use crate::db::loans::{LoanState, NewLoan};
 use crate::db::model::{LOAN_ACTIVE, LOAN_PAID, Loan, event};
 use crate::error::{Error, Result};
-use crate::money::round2;
+use crate::money::{MoneyMode, round2};
 use crate::policy::{self, Operation};
 
 
@@ -91,7 +91,7 @@ fn not_ahead_or_behind(journal: &Journal, member_id: i64, reference: &str, date:
 /// Keep the member's cached deduction — the sum of their active instalments.
 pub fn recalculate_default_deduction(journal: &Journal, member_id: i64) -> Result<()> {
     let total: f64 = journal.loans().active_for_member(member_id)?.iter().map(|l| l.installment).sum();
-    journal.members().set_default_deduction(member_id, total)
+    journal.members().set_default_deduction(member_id, priced(total, journal.settings().money_mode()))
 }
 
 /// Make a change to one loan as one transaction, refused if it leaves the
@@ -121,16 +121,41 @@ pub struct LoanTerms {
     pub monthly_interest: f64,
 }
 
-/// Flat interest: `principal × rate` over the term, instalments rounded up.
+/// The original whole-shilling calculator.
 pub fn terms_for(principal: f64, duration_months: i64, rate: f64) -> LoanTerms {
-    let interest_total = principal * rate;
-    let total_repayment = principal + interest_total;
+    terms_for_mode(principal, duration_months, rate, MoneyMode::WholeShillings)
+}
+
+/// Preserve the original calculation in whole-shilling journals. In cents
+/// mode each advance earns its own cent-rounded amount of flat interest.
+pub(super) fn priced(amount: f64, mode: MoneyMode) -> f64 {
+    match mode {
+        MoneyMode::WholeShillings => amount,
+        MoneyMode::Cents => round2(amount),
+    }
+}
+
+/// Round up to the unit of collection. The last payment can then be smaller
+/// than the quoted instalment, never larger. Divide whole cents so 0.07 / 7
+/// cannot accidentally round up to two cents.
+pub(super) fn monthly_charge(amount: f64, months: f64, mode: MoneyMode) -> f64 {
+    match mode {
+        MoneyMode::WholeShillings => (amount / months).ceil(),
+        MoneyMode::Cents => ((amount * 100.0).round() / months).ceil() / 100.0,
+    }
+}
+
+/// Flat interest over the term, using the same precision as the loan issue.
+pub fn terms_for_mode(principal: f64, duration_months: i64, rate: f64, mode: MoneyMode) -> LoanTerms {
+    let principal = priced(principal, mode);
+    let interest_total = priced(principal * rate, mode);
+    let total_repayment = priced(principal + interest_total, mode);
     let months = duration_months.max(1) as f64;
     LoanTerms {
         interest_total,
         total_repayment,
-        installment: (total_repayment / months).ceil(),
-        monthly_interest: (interest_total / months).ceil(),
+        installment: monthly_charge(total_repayment, months, mode),
+        monthly_interest: monthly_charge(interest_total, months, mode),
     }
 }
 
@@ -138,8 +163,28 @@ pub fn terms_for(principal: f64, duration_months: i64, rate: f64) -> LoanTerms {
 /// more than `deduction` — "what can this member borrow if they can afford
 /// 2,300 a month?". `None` when the inputs cannot have an answer.
 pub fn principal_for_deduction(deduction: f64, months: i64, rate: f64) -> Option<f64> {
+    principal_for_deduction_mode(deduction, months, rate, MoneyMode::WholeShillings)
+}
+
+/// The largest principal that fits the deduction, at the journal's precision.
+pub fn principal_for_deduction_mode(deduction: f64, months: i64, rate: f64, mode: MoneyMode) -> Option<f64> {
     if !deduction.is_finite() || deduction <= 0.0 || months < 1 || !rate.is_finite() || rate < 0.0 {
         return None;
+    }
+    if mode == MoneyMode::Cents {
+        // Search whole cents against the actual quote. Dividing by 1 + rate
+        // alone cannot account for rounding interest on the advance.
+        let mut high = ((deduction * 100.0).round() as u64).checked_mul(months as u64)?;
+        let mut low = 0;
+        while low < high {
+            let mid = low + (high - low).div_ceil(2);
+            if terms_for_mode(mid as f64 / 100.0, months, rate, mode).installment <= deduction {
+                low = mid;
+            } else {
+                high = mid - 1;
+            }
+        }
+        return (low > 0).then_some(low as f64 / 100.0);
     }
     let mut principal = (deduction * months as f64 / (1.0 + rate) + 0.5).floor();
     while principal > 0.0 && terms_for(principal, months, rate).installment > deduction {
@@ -164,7 +209,9 @@ pub fn issue(
     date: &str,
     rate: Option<f64>,
 ) -> Result<Issued> {
-    if principal <= 0.0 {
+    let mode = journal.settings().money_mode();
+    let principal = priced(principal, mode);
+    if !principal.is_finite() || principal <= 0.0 {
         return Err(Error::invalid("A loan must be for more than zero."));
     }
     if duration_months < 1 {
@@ -175,7 +222,7 @@ pub fn issue(
         return Err(Error::NotAllowed(vec![why]));
     }
     let rate = rate.unwrap_or_else(|| journal.settings().default_interest_rate());
-    let terms = terms_for(principal, duration_months, rate);
+    let terms = terms_for_mode(principal, duration_months, rate, mode);
     let next_due = if journal.settings().deduct_same_month() {
         dates::format(issued)
     } else {
@@ -206,7 +253,7 @@ pub fn issue(
             loan_ref: reference.clone(),
             added: principal,
             balance: principal,
-            notes: crate::notes::issued(principal, terms.interest_total, duration_months),
+            notes: crate::notes::issued_mode(principal, terms.interest_total, duration_months, mode),
             installment_amount: terms.installment,
             principal_balance: principal,
             ..NewEntry::default()
@@ -214,6 +261,38 @@ pub fn issue(
         settle(journal, member_id)?;
         Ok(Issued { reference, installment: terms.installment })
     })
+}
+
+/// A schedule already written in cents still needs cent arithmetic after
+/// the journal switches back to whole-shilling quotes.
+fn schedule_mode(journal: &Journal, loan: &Loan) -> MoneyMode {
+    if loan.installment.fract() != 0.0 || loan.monthly_interest.fract() != 0.0 {
+        MoneyMode::Cents
+    } else {
+        journal.settings().money_mode()
+    }
+}
+
+struct Payment {
+    accrual: f64,
+    interest: f64,
+    principal: f64,
+    total: f64,
+}
+
+/// The same month for a single deduction, catch-up and Auto. Keep each
+/// remaining balance at cent precision so a floating-point remainder cannot
+/// produce another month's payment.
+fn take_month(loan: &mut Loan, mode: MoneyMode) -> Payment {
+    let price = |value| priced(value, mode);
+    let accrual = price(loan.monthly_interest.min(loan.unearned_interest));
+    loan.unearned_interest = price(loan.unearned_interest - accrual);
+    loan.interest_balance = price(loan.interest_balance + accrual);
+    let interest = price(loan.installment.min(loan.interest_balance.max(0.0)));
+    let principal = price((loan.installment - interest).max(0.0).min(loan.balance));
+    loan.balance = price(loan.balance - principal);
+    loan.interest_balance = price(loan.interest_balance - interest);
+    Payment { accrual, interest, principal, total: price(interest + principal) }
 }
 
 /// Take one month's deduction: accrue the month's interest, then settle
@@ -260,14 +339,13 @@ pub fn deduct(journal: &Journal, member_id: i64, reference: &str) -> Result<()> 
             )]));
         }
 
-        let accrual = loan.monthly_interest.min(loan.unearned_interest);
-        let new_unearned = loan.unearned_interest - accrual;
-        let mut interest_balance = loan.interest_balance;
+        let mode = schedule_mode(journal, &loan);
+        let Payment { accrual, interest: interest_pay, principal: principal_pay, total: payment } = take_month(&mut loan, mode);
         let position = journal.ledger().loan_position(member_id, reference)?;
         let (mut running, mut running_interest) = (position.balance, position.interest_balance);
         if accrual > 0.0 {
-            running += accrual;
-            running_interest += accrual;
+            running = priced(running + accrual, mode);
+            running_interest = priced(running_interest + accrual, mode);
             journal.ledger().add(&NewEntry {
                 member_id,
                 date: date.clone(),
@@ -282,40 +360,33 @@ pub fn deduct(journal: &Journal, member_id: i64, reference: &str) -> Result<()> 
                 previous_state: Some(previous.clone()),
                 ..NewEntry::default()
             })?;
-            interest_balance += accrual;
         }
 
-        let amount = loan.installment;
-        let interest_pay = if interest_balance > 0.0 { amount.min(interest_balance) } else { 0.0 };
-        let remaining = amount - interest_pay;
-        let principal_pay = if remaining > 0.0 { remaining.min(loan.balance) } else { 0.0 };
-        let payment = interest_pay + principal_pay;
-        let new_principal = loan.balance - principal_pay;
         journal.ledger().add(&NewEntry {
             member_id,
             date: date.clone(),
             event_type: event::REPAYMENT.into(),
             loan_ref: reference.into(),
             deducted: payment,
-            balance: running - payment,
+            balance: priced(running - payment, mode),
             notes: "Monthly deduction".into(),
-            principal_balance: position.principal_balance - principal_pay,
-            interest_balance: running_interest - interest_pay,
+            principal_balance: priced(position.principal_balance - principal_pay, mode),
+            interest_balance: priced(running_interest - interest_pay, mode),
             principal_portion: principal_pay,
             interest_portion: interest_pay,
             previous_state: Some(previous),
             ..NewEntry::default()
         })?;
 
-        let status = if new_principal > 0.0 { LOAN_ACTIVE } else { LOAN_PAID };
+        let status = if loan.balance > 0.0 { LOAN_ACTIVE } else { LOAN_PAID };
         let next_due = dates::add_months_str(&date, 1).unwrap_or_default();
         journal.loans().set_status(
             loan.id,
-            new_principal,
+            loan.balance,
             &next_due,
             status,
-            Some(interest_balance - interest_pay),
-            Some(new_unearned),
+            Some(loan.interest_balance),
+            Some(loan.unearned_interest),
         )?;
         settle(journal, member_id)
     })
@@ -369,6 +440,7 @@ pub fn catch_up(journal: &Journal, member_id: i64, reference: &str, target: Opti
         let (mut running, mut running_principal, mut running_interest) =
             (position.balance, position.principal_balance, position.interest_balance);
         let mut sim = loan.clone();
+        let mode = schedule_mode(journal, &loan);
         if sim.due().trim().is_empty() {
             log::warn!("Loan {reference} has no due date; skipping catch-up.");
             return Ok(0);
@@ -388,12 +460,10 @@ pub fn catch_up(journal: &Journal, member_id: i64, reference: &str, target: Opti
             // The state before this month, as a single deduction records it —
             // what deleting the month's entries returns the loan to.
             let before = LoanState::of(&sim).to_json();
-            let accrual = sim.monthly_interest.min(sim.unearned_interest);
-            sim.unearned_interest -= accrual;
-            sim.interest_balance += accrual;
+            let Payment { accrual, interest: interest_pay, principal: principal_pay, total: payment } = take_month(&mut sim, mode);
             if accrual > 0.0 {
-                running += accrual;
-                running_interest += accrual;
+                running = priced(running + accrual, mode);
+                running_interest = priced(running_interest + accrual, mode);
                 entries.push(NewEntry {
                     member_id,
                     date: due.clone(),
@@ -409,16 +479,9 @@ pub fn catch_up(journal: &Journal, member_id: i64, reference: &str, target: Opti
                     ..NewEntry::default()
                 });
             }
-            let amount = sim.installment;
-            let interest_pay = if sim.interest_balance > 0.0 { amount.min(sim.interest_balance) } else { 0.0 };
-            let remaining = amount - interest_pay;
-            let principal_pay = if sim.balance > 0.0 { remaining.min(sim.balance) } else { 0.0 };
-            let payment = interest_pay + principal_pay;
-            sim.balance -= principal_pay;
-            sim.interest_balance -= interest_pay;
-            running -= payment;
-            running_principal -= principal_pay;
-            running_interest -= interest_pay;
+            running = priced(running - payment, mode);
+            running_principal = priced(running_principal - principal_pay, mode);
+            running_interest = priced(running_interest - interest_pay, mode);
             entries.push(NewEntry {
                 member_id,
                 date: due.clone(),
@@ -427,7 +490,7 @@ pub fn catch_up(journal: &Journal, member_id: i64, reference: &str, target: Opti
                 deducted: payment,
                 balance: running,
                 notes: "Monthly deduction".into(),
-                installment_amount: amount,
+                installment_amount: sim.installment,
                 principal_balance: running_principal,
                 interest_balance: running_interest,
                 principal_portion: principal_pay,
@@ -467,7 +530,7 @@ pub fn catch_up(journal: &Journal, member_id: i64, reference: &str, target: Opti
 /// over suspended months — the ledger's "Auto…" deduction.
 pub fn deduct_range(journal: &Journal, member_id: i64, reference: &str, from: &str, to: &str) -> Result<usize> {
     guarded(journal, member_id, reference, || {
-        let Some(loan) = journal.loans().by_ref(member_id, reference)? else { return Ok(0) };
+        let Some(mut loan) = journal.loans().by_ref(member_id, reference)? else { return Ok(0) };
         if !loan.is_active() {
             return Ok(0);
         }
@@ -489,25 +552,22 @@ pub fn deduct_range(journal: &Journal, member_id: i64, reference: &str, from: &s
         let position = journal.ledger().loan_position(member_id, reference)?;
         let (mut running, mut running_principal, mut running_interest) =
             (position.balance, position.principal_balance, position.interest_balance);
-        let (mut principal, mut interest, mut unearned) =
-            (loan.balance, loan.interest_balance, loan.unearned_interest);
+        let mode = schedule_mode(journal, &loan);
         let mut next_due = loan.due().to_string();
         let windows = loan_windows(journal, loan.id)?;
         let mut made = 0;
 
-        while current <= end && principal > 0.0 {
+        while current <= end && loan.balance > 0.0 {
             let date = dates::format(current);
             if date_in_suspension(&date, &windows) {
                 current = dates::add_months(current, 1);
                 next_due = dates::format(current);
                 continue;
             }
-            let accrual = loan.monthly_interest.min(unearned);
+            let Payment { accrual, interest: interest_pay, principal: principal_pay, total: payment } = take_month(&mut loan, mode);
             if accrual > 0.0 {
-                unearned -= accrual;
-                interest += accrual;
-                running += accrual;
-                running_interest += accrual;
+                running = priced(running + accrual, mode);
+                running_interest = priced(running_interest + accrual, mode);
                 journal.ledger().add(&NewEntry {
                     member_id,
                     date: date.clone(),
@@ -522,16 +582,9 @@ pub fn deduct_range(journal: &Journal, member_id: i64, reference: &str, from: &s
                     ..NewEntry::default()
                 })?;
             }
-            let amount = loan.installment.min(principal + interest);
-            let interest_pay = if interest > 0.0 { amount.min(interest) } else { 0.0 };
-            let remaining = amount - interest_pay;
-            let principal_pay = if remaining > 0.0 { remaining.min(principal) } else { 0.0 };
-            let payment = interest_pay + principal_pay;
-            interest -= interest_pay;
-            principal -= principal_pay;
-            running -= payment;
-            running_principal -= principal_pay;
-            running_interest -= interest_pay;
+            running = priced(running - payment, mode);
+            running_principal = priced(running_principal - principal_pay, mode);
+            running_interest = priced(running_interest - interest_pay, mode);
             journal.ledger().add(&NewEntry {
                 member_id,
                 date: date.clone(),
@@ -549,12 +602,9 @@ pub fn deduct_range(journal: &Journal, member_id: i64, reference: &str, from: &s
             made += 1;
             current = dates::add_months(current, 1);
             next_due = dates::format(current);
-            if principal <= 0.0 {
-                break;
-            }
         }
-        let status = if principal > 0.0 { LOAN_ACTIVE } else { LOAN_PAID };
-        journal.loans().set_status(loan.id, principal, &next_due, status, Some(interest), Some(unearned))?;
+        let status = if loan.balance > 0.0 { LOAN_ACTIVE } else { LOAN_PAID };
+        journal.loans().set_status(loan.id, loan.balance, &next_due, status, Some(loan.interest_balance), Some(loan.unearned_interest))?;
         settle(journal, member_id)?;
         Ok(made)
     })
@@ -563,16 +613,17 @@ pub fn deduct_range(journal: &Journal, member_id: i64, reference: &str, from: &s
 /// Interest a loan was written for, less what it has charged — recomputed
 /// from the ledger at the loan's own rate.
 pub(crate) fn unearned_from_ledger(journal: &Journal, member_id: i64, reference: &str, rate: f64) -> Result<f64> {
+    let mode = journal.settings().money_mode();
     let mut expected = 0.0;
     let mut accrued = 0.0;
     for row in journal.ledger().for_loan(member_id, reference)? {
         match row.event_type.as_str() {
-            event::LOAN_ISSUED | event::TOP_UP => expected += row.added * rate,
+            event::LOAN_ISSUED | event::TOP_UP => expected += priced(row.added * rate, mode),
             event::INTEREST => accrued += row.added,
             _ => {}
         }
     }
-    Ok((expected - accrued).max(0.0))
+    Ok(priced((expected - accrued).max(0.0), mode))
 }
 
 /// Lend more on a loan and re-term it over `new_duration` months.
@@ -584,7 +635,9 @@ pub fn top_up(
     new_duration: i64,
     date: Option<&str>,
 ) -> Result<()> {
-    if amount <= 0.0 || new_duration < 1 {
+    let mode = journal.settings().money_mode();
+    let amount = priced(amount, mode);
+    if !amount.is_finite() || amount <= 0.0 || new_duration < 1 {
         return Err(Error::invalid("A top-up needs an amount and a duration of at least one month."));
     }
     guarded(journal, member_id, reference, || {
@@ -596,12 +649,12 @@ pub fn top_up(
         not_ahead_or_behind(journal, member_id, reference, &date, "A top-up")?;
         let rate = loan_rate(journal, &loan);
 
-        let top_up_interest = amount * rate;
-        let new_unearned = unearned_from_ledger(journal, member_id, reference, rate)? + top_up_interest;
-        let new_principal = loan.balance + amount;
+        let top_up_interest = priced(amount * rate, mode);
+        let new_unearned = priced(unearned_from_ledger(journal, member_id, reference, rate)? + top_up_interest, mode);
+        let new_principal = priced(loan.balance + amount, mode);
         let total_future = new_principal + new_unearned + loan.interest_balance;
-        let new_installment = (total_future / new_duration as f64).ceil();
-        let new_monthly = (new_unearned / new_duration as f64).ceil();
+        let new_installment = monthly_charge(total_future, new_duration as f64, mode);
+        let new_monthly = monthly_charge(new_unearned, new_duration as f64, mode);
         let position = journal.ledger().loan_position(member_id, reference)?;
         // The schedule carries on: the next deduction falls when it was due,
         // not on the day of the top-up.
@@ -609,7 +662,7 @@ pub fn top_up(
 
         journal.loans().set_details(
             loan.id,
-            new_principal + new_unearned,
+            priced(new_principal + new_unearned, mode),
             new_principal,
             new_installment,
             new_monthly,
@@ -625,11 +678,11 @@ pub fn top_up(
             event_type: event::TOP_UP.into(),
             loan_ref: reference.into(),
             added: amount,
-            balance: position.balance + amount,
-            notes: crate::notes::topped_up(amount, top_up_interest, new_duration),
+            balance: priced(position.balance + amount, mode),
+            notes: crate::notes::topped_up_mode(amount, top_up_interest, new_duration, mode),
             installment_amount: new_installment,
             interest_amount: new_monthly,
-            principal_balance: position.principal_balance + amount,
+            principal_balance: priced(position.principal_balance + amount, mode),
             interest_balance: position.interest_balance,
             previous_state: Some(previous),
             ..NewEntry::default()
@@ -667,10 +720,11 @@ pub fn buyoff(journal: &Journal, member_id: i64, reference: &str, date: Option<&
             journal.loans().clear_suspended(loan.id)?;
         }
 
-        let future = loan.unearned_interest;
+        let mode = schedule_mode(journal, &loan);
+        let future = priced(loan.unearned_interest, mode);
         if future > 0.0 {
-            balance += future;
-            interest += future;
+            balance = priced(balance + future, mode);
+            interest = priced(interest + future, mode);
             journal.ledger().add(&NewEntry {
                 member_id,
                 date: date.clone(),
@@ -686,14 +740,14 @@ pub fn buyoff(journal: &Journal, member_id: i64, reference: &str, date: Option<&
                 ..NewEntry::default()
             })?;
         }
-        let amount = principal + interest;
+        let amount = priced(principal + interest, mode);
         journal.ledger().add(&NewEntry {
             member_id,
             date: date.clone(),
             event_type: event::BUYOFF.into(),
             loan_ref: reference.into(),
             deducted: amount,
-            balance: balance - amount,
+            balance: priced(balance - amount, mode),
             notes: "Loan settled in full".into(),
             principal_portion: principal,
             interest_portion: interest,
@@ -780,6 +834,8 @@ pub fn rebuild_schedule(journal: &Journal, member_id: i64, reference: &str, targ
 mod tests {
     use super::*;
     use crate::db::members::MemberDetails;
+    use crate::db::settings::USE_CENTS;
+    use crate::loans::edits;
 
     pub(crate) fn journal_with_member() -> (Journal, i64) {
         let journal = Journal::open_in_memory().unwrap();
@@ -788,6 +844,98 @@ mod tests {
             .add(&MemberDetails { name: "Ann".into(), ..MemberDetails::default() })
             .unwrap();
         (journal, id)
+    }
+
+    fn cents_loan() -> (Journal, i64) {
+        let (journal, ann) = journal_with_member();
+        journal.set_today(dates::parse("2026-12-01").unwrap());
+        journal.settings().set(USE_CENTS, "true").unwrap();
+        let issued = issue(&journal, ann, 1000.05, 3, "2026-01-01", Some(0.15)).unwrap();
+        assert_eq!(issued.installment, 383.36);
+        let loan = require_loan(&journal, ann, "L-001").unwrap();
+        assert_eq!((loan.total_amount, loan.unearned_interest, loan.monthly_interest), (1150.06, 150.01, 50.01));
+        (journal, ann)
+    }
+
+    #[test]
+    fn cents_quotes_round_up_only_to_the_next_cent_and_respect_the_deduction_limit() {
+        assert_eq!(terms_for(1000.05, 3, 0.15).installment, 384.0);
+        let mode = MoneyMode::Cents;
+        assert_eq!(terms_for_mode(0.07, 7, 0.0, mode).installment, 0.01);
+        assert_eq!(principal_for_deduction_mode(383.36, 3, 0.15, mode), Some(1000.07));
+        assert_eq!(terms_for_mode(1000.07, 3, 0.15, mode).installment, 383.36);
+        assert_eq!(terms_for_mode(1000.08, 3, 0.15, mode).installment, 383.37);
+        assert_eq!(principal_for_deduction_mode(0.0, 3, 0.15, mode), None);
+    }
+
+    #[test]
+    fn cents_schedules_agree_and_take_only_the_residual_in_the_final_month() {
+        for method in ["single", "catch-up", "range"] {
+            let (journal, ann) = cents_loan();
+            match method {
+                "single" => {
+                    for _ in 0..3 {
+                        deduct(&journal, ann, "L-001").unwrap();
+                    }
+                }
+                "catch-up" => assert_eq!(catch_up(&journal, ann, "L-001", None).unwrap(), 3),
+                _ => assert_eq!(deduct_range(&journal, ann, "L-001", "2026-02-01", "2026-12-01").unwrap(), 3),
+            }
+            let rows = journal.ledger().for_loan(ann, "L-001").unwrap();
+            let payments: Vec<_> = rows.iter().filter(|r| r.event_type == event::REPAYMENT).map(|r| r.deducted).collect();
+            let interest: Vec<_> = rows.iter().filter(|r| r.event_type == event::INTEREST).map(|r| r.added).collect();
+            assert_eq!(payments, [383.36, 383.36, 383.34], "{method}");
+            assert_eq!(interest, [50.01, 50.01, 49.99], "{method}");
+            let loan = require_loan(&journal, ann, "L-001").unwrap();
+            assert_eq!((loan.balance, loan.interest_balance, loan.unearned_interest), (0.0, 0.0, 0.0));
+            assert_eq!(loan.status, LOAN_PAID);
+        }
+    }
+
+    #[test]
+    fn cents_switch_does_not_reprice_an_existing_schedule_or_create_an_extra_month() {
+        let (journal, ann) = journal_with_member();
+        journal.set_today(dates::parse("2026-12-01").unwrap());
+        issue(&journal, ann, 1000.05, 3, "2026-01-01", Some(0.15)).unwrap();
+        let original = require_loan(&journal, ann, "L-001").unwrap();
+        journal.settings().set(USE_CENTS, "true").unwrap();
+        issue(&journal, ann, 0.07, 7, "2026-01-01", Some(0.0)).unwrap();
+        assert_eq!(require_loan(&journal, ann, "L-001").unwrap(), original);
+        journal.settings().set(USE_CENTS, "false").unwrap();
+        assert_eq!(catch_up(&journal, ann, "L-002", None).unwrap(), 7);
+        assert_eq!(require_loan(&journal, ann, "L-002").unwrap().status, LOAN_PAID);
+    }
+
+    #[test]
+    fn cents_top_up_and_correction_price_each_advance_once() {
+        let (journal, ann) = cents_loan();
+        deduct(&journal, ann, "L-001").unwrap();
+        top_up(&journal, ann, "L-001", 100.03, 4, Some("2026-03-01")).unwrap();
+        let loan = require_loan(&journal, ann, "L-001").unwrap();
+        assert_eq!((loan.installment, loan.monthly_interest, loan.unearned_interest), (220.44, 28.75, 115.0));
+        let rows = journal.ledger().for_loan(ann, "L-001").unwrap();
+        let id = rows.iter().find(|r| r.event_type == event::TOP_UP).unwrap().id;
+        edits::edit_top_up(&journal, ann, id, "2026-03-01", 100.04, 5, "Corrected").unwrap();
+        let loan = require_loan(&journal, ann, "L-001").unwrap();
+        assert_eq!((loan.installment, loan.monthly_interest, loan.unearned_interest), (176.35, 23.01, 115.01));
+        assert_eq!(loan.total_amount, 881.75);
+        let corrected = journal.ledger().get(id).unwrap().unwrap();
+        assert_eq!((corrected.installment_amount, corrected.interest_amount), (176.35, 23.01));
+        assert_eq!(buyoff(&journal, ann, "L-001", None).unwrap(), 881.75);
+    }
+
+    #[test]
+    fn cents_repayment_edit_reterms_the_loan_without_losing_interest() {
+        let (journal, ann) = cents_loan();
+        deduct(&journal, ann, "L-001").unwrap();
+        let id = journal.ledger().for_loan(ann, "L-001").unwrap().last().unwrap().id;
+        edits::change_repayment(&journal, ann, id, 300.01, "Changed").unwrap();
+        let loan = require_loan(&journal, ann, "L-001").unwrap();
+        assert_eq!((loan.installment, loan.monthly_interest, loan.unearned_interest), (300.01, 37.51, 112.5));
+        assert_eq!(catch_up(&journal, ann, "L-001", None).unwrap(), 3);
+        let rows = journal.ledger().for_loan(ann, "L-001").unwrap();
+        assert_eq!(rows.last().unwrap().deducted, 250.03);
+        assert_eq!(require_loan(&journal, ann, "L-001").unwrap().status, LOAN_PAID);
     }
 
     #[test]

@@ -149,10 +149,10 @@ impl Payout {
     pub fn describe(&self) -> Option<String> {
         let mut parts = Vec::new();
         if self.savings > 0.0 {
-            parts.push(format!("savings of {}", crate::money::shillings(self.savings)));
+            parts.push(format!("savings of {}", crate::money::figure(self.savings)));
         }
         if self.christmas > 0.0 {
-            parts.push(format!("Christmas savings of {}", crate::money::shillings(self.christmas)));
+            parts.push(format!("Christmas savings of {}", crate::money::figure(self.christmas)));
         }
         (!parts.is_empty()).then(|| parts.join(" and "))
     }

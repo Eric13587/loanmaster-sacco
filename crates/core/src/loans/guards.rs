@@ -11,12 +11,12 @@
 use std::collections::HashSet;
 
 use super::projection::reconcile_problem;
-use super::service::loan_rate;
+use super::service::{loan_rate, priced};
 use super::suspensions::{date_in_suspension, loan_windows};
 use crate::Journal;
 use crate::dates;
 use crate::error::{Error, Result};
-use crate::money::shillings;
+use crate::money::{MoneyMode, figure};
 
 /// How sound a loan's history is, to tell whether a change made it worse.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -90,6 +90,8 @@ pub fn unexplained_months(journal: &Journal, member_id: i64, reference: &str) ->
         return Ok(Vec::new());
     };
     let rate = loan_rate(journal, &loan);
+    let mode = journal.settings().money_mode();
+    let tolerance = if mode == MoneyMode::Cents { 0.005 } else { 0.5 };
     let windows = loan_windows(journal, loan.id)?;
     let charged: HashSet<String> = rows.iter().filter(|r| r.event_type == event::INTEREST).map(|r| dates::month_key(&r.date)).collect();
     let mut due = if journal.settings().deduct_same_month() { issued } else { dates::add_months(issued, 1) };
@@ -100,11 +102,11 @@ pub fn unexplained_months(journal: &Journal, member_id: i64, reference: &str) ->
         let written: f64 = rows
             .iter()
             .filter(|r| (r.event_type == event::LOAN_ISSUED || r.event_type == event::TOP_UP) && dates::date_part(&r.date) <= day.as_str())
-            .map(|r| r.added * rate)
+            .map(|r| priced(r.added * rate, mode))
             .sum();
         let charged_before: f64 =
             rows.iter().filter(|r| r.event_type == event::INTEREST && dates::date_part(&r.date) < day.as_str()).map(|r| r.added).sum();
-        if !charged.contains(&month) && !date_in_suspension(&day, &windows) && charged_before + 0.5 < written {
+        if !charged.contains(&month) && !date_in_suspension(&day, &windows) && charged_before + tolerance < written {
             gaps.push(month);
         }
         due = dates::add_months(due, 1);
@@ -152,22 +154,22 @@ pub fn keep_sound(journal: &Journal, member_id: i64, reference: &str, before: &S
         if over > before.excess + 0.005 {
             return Err(Error::NotAllowed(vec![format!(
                 "That is {} more than {reference} owed on {}; it owed {} then. To settle the loan, buy it off.",
-                shillings(over),
+                figure(over),
                 dates::date_part(&row.date),
-                shillings(row.deducted - over)
+                figure(row.deducted - over)
             )]));
         }
         if row.principal_balance < before.low_principal.min(0.0) - 0.005 {
             return Err(Error::NotAllowed(vec![format!(
                 "That would have {reference} repaid {} more than it was lent, by {}.",
-                shillings(-row.principal_balance),
+                figure(-row.principal_balance),
                 dates::date_part(&row.date)
             )]));
         }
         if row.interest_balance < before.low_interest.min(0.0) - 0.005 {
             return Err(Error::NotAllowed(vec![format!(
                 "That would have {reference} pay {} more interest than it had been charged, by {}.",
-                shillings(-row.interest_balance),
+                figure(-row.interest_balance),
                 dates::date_part(&row.date)
             )]));
         }

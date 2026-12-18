@@ -19,6 +19,9 @@ use crate::theme;
 /// What a task hands back: run on the window's thread when it ends.
 pub type Completion = Box<dyn FnOnce(&mut Vec<Action>) + Send>;
 
+/// A job awaiting the workspace's busy check. Dropping it starts no thread.
+pub type PendingTask = Box<dyn FnOnce() -> Task>;
+
 /// A task is shown only once it has run this long, so a quick one does not
 /// flash a window.
 const SHOW_AFTER: Duration = Duration::from_millis(250);
@@ -59,12 +62,17 @@ pub struct Task {
 }
 
 impl Task {
-    /// Start `work` on its own thread.
-    pub fn spawn(ctx: &egui::Context, title: impl Into<String>, work: impl FnOnce(&Reporter) -> Completion + Send + 'static) -> Task {
+    /// Capture the inputs now and start the worker only if the job is accepted.
+    pub fn prepare(ctx: &egui::Context, title: impl Into<String>, work: impl FnOnce(&Reporter) -> Completion + Send + 'static) -> PendingTask {
+        let ctx = ctx.clone();
+        let title = title.into();
+        Box::new(move || Self::spawn(ctx, title, work))
+    }
+
+    fn spawn(ctx: egui::Context, title: String, work: impl FnOnce(&Reporter) -> Completion + Send + 'static) -> Task {
         let shared = Arc::new(Shared::default());
         let (sender, done) = mpsc::channel();
-        let reporter = Reporter { shared: Arc::clone(&shared), ctx: ctx.clone() };
-        let title = title.into();
+        let reporter = Reporter { shared: Arc::clone(&shared), ctx };
         let spawned = std::thread::Builder::new().name("loanmaster-task".into()).spawn(move || {
             let completion = work(&reporter);
             let _ = sender.send(completion);

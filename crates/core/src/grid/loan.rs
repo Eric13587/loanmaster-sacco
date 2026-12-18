@@ -33,7 +33,7 @@ use crate::loans::guards;
 use crate::loans::projection::{clear_split, project_loan, project_member};
 use crate::loans::service::{self as loan_service, recalculate_default_deduction};
 use crate::loans::suspensions;
-use crate::money::{figure, round2, shillings};
+use crate::money::{figure, round2};
 use crate::policy::{self, Operation};
 use crate::undo::RestorePoint;
 
@@ -630,13 +630,13 @@ pub fn describe(row: Option<&LoanRow>, change: &Change, staged: &[&Change]) -> S
         }
         ChangeKind::Late => format!(
             "Records the missed deduction of {} for {}; later deductions are re-split.",
-            shillings(change.amount),
+            figure(change.amount),
             month_label(&change.month)
         ),
         ChangeKind::TopUp => format!(
             "Top up {} by {}, re-termed over {} month(s).",
             change.reference,
-            shillings(change.amount),
+            figure(change.amount),
             change.months.unwrap_or(0)
         ),
         ChangeKind::Buyoff => format!("Buy off {}: settle everything owed on it this month.", change.reference),
@@ -646,7 +646,7 @@ pub fn describe(row: Option<&LoanRow>, change: &Change, staged: &[&Change]) -> S
             change.months.unwrap_or(0),
             month_label(&change.month)
         ),
-        ChangeKind::Deduct | ChangeKind::Update => format!("Deduct {} from {}.", shillings(change.amount), change.reference),
+        ChangeKind::Deduct | ChangeKind::Update => format!("Deduct {} from {}.", figure(change.amount), change.reference),
     }
 }
 
@@ -701,7 +701,7 @@ pub fn cell_note(row: &LoanRow, month: &str) -> Option<String> {
     Some(format!(
         "Missed: interest of {} was charged on {} and nothing was paid. Type a figure to record the deduction \
          for this month.",
-        shillings(charge.amount),
+        figure(charge.amount),
         charge.date
     ))
 }

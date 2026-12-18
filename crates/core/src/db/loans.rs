@@ -372,10 +372,11 @@ impl Loans<'_> {
         Ok(())
     }
 
-    pub fn set_installment(&self, loan_id: i64, installment: f64, monthly_interest: f64) -> Result<()> {
+    /// Correct a top-up's terms without moving the next due date or any repayments.
+    pub fn set_revised_terms(&self, loan_id: i64, total: f64, installment: f64, monthly_interest: f64, months: i64) -> Result<()> {
         self.0.execute(
-            "UPDATE loans SET installment=?, monthly_interest=? WHERE id=?",
-            params![installment, monthly_interest, loan_id],
+            "UPDATE loans SET total_amount=?, installment=?, monthly_interest=?, duration_months=? WHERE id=?",
+            params![total, installment, monthly_interest, months, loan_id],
         )?;
         Ok(())
     }

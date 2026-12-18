@@ -6,10 +6,11 @@ use chrono::NaiveDate;
 use eframe::egui::{self, RichText};
 use loanmaster_core::db::model::{Enrolment, Fund, FundRow, LOAN_ACTIVE, LedgerRow, Loan, Member, SavingsSuspension, Suspension, event};
 use loanmaster_core::loans::service::loan_rate;
-use loanmaster_core::money::{round2, shillings, total};
+use loanmaster_core::money::{MoneyMode, round2, total};
 use loanmaster_core::{Journal, Result, dates, funds};
 
 use crate::app::Action;
+use crate::dialogs::statements::Statements;
 use crate::theme;
 use crate::widgets;
 
@@ -40,6 +41,7 @@ pub struct LoanView {
 
 #[derive(Debug, Clone)]
 pub struct MemberData {
+    pub money: MoneyMode,
     pub member: Member,
     pub loans: Vec<LoanView>,
     pub funds: [Vec<FundRow>; 3],
@@ -90,16 +92,18 @@ pub fn load(journal: &Journal, id: i64) -> Result<MemberData> {
             loan,
         });
     }
-    let fund_rows = [funds::rows(journal, Fund::Savings, id)?, funds::rows(journal, Fund::Christmas, id)?, funds::rows(journal, Fund::Benevolent, id)?];
-    let balances = Fund::ALL.map(|f| journal.funds().balance(f, id).unwrap_or(0.0));
+    fn read_funds<T>(read: impl Fn(Fund) -> Result<T>) -> Result<[T; 3]> {
+        Ok([read(Fund::Savings)?, read(Fund::Christmas)?, read(Fund::Benevolent)?])
+    }
     Ok(MemberData {
-        suggested: Fund::ALL.map(|f| funds::suggested_increment(journal, f, id).unwrap_or(0.0)),
+        money: journal.settings().money_mode(),
+        suggested: read_funds(|f| funds::suggested_increment(journal, f, id))?,
         enrolment: journal.funds().enrolment(id)?,
         savings_suspensions: journal.funds().suspensions(id)?,
         unlock_month: journal.settings().christmas_unlock_month(),
         default_rate: journal.settings().default_interest_rate(),
-        funds: fund_rows,
-        balances,
+        funds: read_funds(|f| funds::rows(journal, f, id))?,
+        balances: read_funds(|f| journal.funds().balance(f, id))?,
         member,
         loans,
     })
@@ -164,7 +168,7 @@ impl MemberScreen {
         };
 
         egui::Panel::top("member_header").frame(egui::Frame::new().fill(p.card).inner_margin(egui::Margin::symmetric(18, 10))).show(ui, |ui| {
-            self.header(ui, &data, actions);
+            self.header(ui, journal, &data, actions);
         });
         egui::CentralPanel::default().frame(egui::Frame::new().fill(p.background).inner_margin(egui::Margin::symmetric(14, 10))).show(ui, |ui| {
             match self.tab {
@@ -175,7 +179,7 @@ impl MemberScreen {
         self.data = Some((loaded, data));
     }
 
-    fn header(&mut self, ui: &mut egui::Ui, data: &MemberData, actions: &mut Vec<Action>) {
+    fn header(&mut self, ui: &mut egui::Ui, journal: &Journal, data: &MemberData, actions: &mut Vec<Action>) {
         let p = theme::palette(ui.ctx());
         let member = &data.member;
         ui.horizontal(|ui| {
@@ -200,7 +204,7 @@ impl MemberScreen {
                 egui::Frame::new().fill(p.background).corner_radius(8).inner_margin(egui::Margin::symmetric(12, 6)).show(ui, |ui| {
                     ui.vertical(|ui| {
                         ui.spacing_mut().item_spacing.y = 0.0;
-                        ui.label(RichText::new(shillings(value)).strong().size(16.0));
+                        ui.label(RichText::new(data.money.format(value)).strong().size(16.0));
                         ui.label(RichText::new(caption).small().color(p.muted));
                     });
                 });
@@ -226,6 +230,11 @@ impl MemberScreen {
                     self.tab = tab;
                 }
             }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.button("Statement…").on_hover_text("Generate this member’s PDF or Excel statement").clicked() {
+                    actions.push(Statements::open(journal, Some(member.id)));
+                }
+            });
         });
     }
 }

@@ -9,7 +9,7 @@ use loanmaster_core::db::model::{Fund, LOAN_ACTIVE};
 use loanmaster_core::funds::suspensions;
 use loanmaster_core::grid::ops::OpSet;
 use loanmaster_core::grid::{DeletePlan, fund, loan};
-use loanmaster_core::money::shillings;
+use loanmaster_core::money::MoneyMode;
 use loanmaster_core::{Journal, Result, dates};
 
 /// What Fill Forward proposes.
@@ -53,7 +53,7 @@ pub trait Sheet: 'static {
 
     /// The read-only columns before the months: `(heading, numeric)`.
     fn lead_columns(&self) -> &'static [(&'static str, bool)];
-    fn lead_values(&self, row: &Self::Row) -> Vec<String>;
+    fn lead_values(&self, row: &Self::Row, money: MoneyMode) -> Vec<String>;
     /// A numeric lead column's value, for its total.
     fn lead_number(&self, row: &Self::Row, column: usize) -> Option<f64>;
     /// After the months: the period's total (worked out by the screen, so it
@@ -69,7 +69,7 @@ pub trait Sheet: 'static {
     /// What editing a cell starts from.
     fn edit_text(&self, row: &Self::Row, month: &str) -> String;
     /// The cell's entries in words, for its tooltip.
-    fn rows_tooltip(&self, row: &Self::Row, month: &str) -> Option<String>;
+    fn rows_tooltip(&self, row: &Self::Row, month: &str, money: MoneyMode) -> Option<String>;
     /// A remark on an ordinary cell: a missed loan month.
     fn cell_note(&self, row: &Self::Row, month: &str) -> Option<String>;
     /// Why a whole row is greyed.
@@ -158,8 +158,8 @@ impl Sheet for FundSheet {
         &[("Member", false), ("PF No", false), ("Opening", true)]
     }
 
-    fn lead_values(&self, row: &fund::MemberRow) -> Vec<String> {
-        vec![row.name.clone(), row.pf_no.clone(), shillings(row.opening_balance)]
+    fn lead_values(&self, row: &fund::MemberRow, money: MoneyMode) -> Vec<String> {
+        vec![row.name.clone(), row.pf_no.clone(), money.format(row.opening_balance)]
     }
 
     fn lead_number(&self, row: &fund::MemberRow, column: usize) -> Option<f64> {
@@ -200,7 +200,7 @@ impl Sheet for FundSheet {
         self.ops().format(&fund::cell_entries(self.0, row.cell(month)).unwrap_or_default())
     }
 
-    fn rows_tooltip(&self, row: &fund::MemberRow, month: &str) -> Option<String> {
+    fn rows_tooltip(&self, row: &fund::MemberRow, month: &str, money: MoneyMode) -> Option<String> {
         let mut rows: Vec<_> = row.cell(month).rows.iter().collect();
         if rows.is_empty() {
             return None;
@@ -211,7 +211,7 @@ impl Sheet for FundSheet {
                 .map(|r| {
                     let notes = loanmaster_core::notes::fund_note(&r.transaction_type, &r.notes);
                     let notes = if notes.is_empty() { String::new() } else { format!(" — {notes}") };
-                    format!("{} of {} on {}{notes}", r.transaction_type, shillings(r.amount), dates::date_part(&r.date))
+                    format!("{} of {} on {}{notes}", r.transaction_type, money.format(r.amount), dates::date_part(&r.date))
                 })
                 .collect::<Vec<_>>()
                 .join("\n"),
@@ -380,7 +380,7 @@ impl Sheet for LoanSheet {
         &[("Member", false), ("Loan", false), ("Due", false)]
     }
 
-    fn lead_values(&self, row: &loan::LoanRow) -> Vec<String> {
+    fn lead_values(&self, row: &loan::LoanRow, _: MoneyMode) -> Vec<String> {
         let due = if row.status == LOAN_ACTIVE { row.next_due_month().map(|m| dates::month_label(&m)).unwrap_or_else(|| "—".into()) } else { row.status.clone() };
         vec![row.name.clone(), row.reference.clone(), due]
     }
@@ -417,14 +417,14 @@ impl Sheet for LoanSheet {
         loan::edit_text(row, month)
     }
 
-    fn rows_tooltip(&self, row: &loan::LoanRow, month: &str) -> Option<String> {
+    fn rows_tooltip(&self, row: &loan::LoanRow, month: &str, money: MoneyMode) -> Option<String> {
         let rows = &row.cell(month).rows;
         (!rows.is_empty()).then(|| {
             rows.iter()
                 .map(|r| {
-                    let notes = loanmaster_core::notes::loan_note(&r.notes);
+                    let notes = loanmaster_core::notes::loan_note_mode(&r.notes, money);
                     let notes = if notes.is_empty() { String::new() } else { format!(" — {notes}") };
-                    format!("{} of {} on {}{notes}", r.kind, shillings(r.amount), dates::date_part(&r.date))
+                    format!("{} of {} on {}{notes}", r.kind, money.format(r.amount), dates::date_part(&r.date))
                 })
                 .collect::<Vec<_>>()
                 .join("\n")

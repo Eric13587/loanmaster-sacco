@@ -46,7 +46,7 @@
   row-gutter: 4pt,
   [*Client Name:* #data.name], [*Statement Date:* #data.statement_date],
   [*Contact:* #data.phone],
-  [*Account Status:* #text(fill: if data.active { green } else { red }, weight: "bold", data.status)],
+  [*Current Account Status:* #text(fill: if data.active { green } else { red }, weight: "bold", data.status)],
   ..if data.pf_no != "" { ([*PF No:* #data.pf_no], []) } else { () },
 ))
 

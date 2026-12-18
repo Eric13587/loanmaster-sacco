@@ -537,9 +537,9 @@ fn a_savings_quarter_report_is_written() {
 fn statements_are_written_one_file_per_member() {
     let mut harness = harness(sample());
     menu(&mut harness, "Reports", "Statements…");
-    harness.get_by_label("ANN WANJIRU | 0722 111 201").click();
+    harness.get_by_label("ANN WANJIRU  ·  PF1001  ·  0722 111 201").click();
     harness.run();
-    harness.get_by_label("GRACE ACHIENG | 0722 111 203").click();
+    harness.get_by_label("GRACE ACHIENG  ·  PF1003  ·  0722 111 203").click();
     harness.run();
     harness.get_by_label("2 selected");
     shot(&mut harness, "statements");
@@ -555,7 +555,141 @@ fn statements_are_written_one_file_per_member() {
     assert!(written[0].starts_with("ANN WANJIRU_statement_") && written[0].ends_with(".pdf"), "{written:?}");
 }
 
+#[test]
+fn member_statement_uses_the_chosen_financial_period() {
+    let journal = sample();
+    journal.set_today(loanmaster_core::dates::parse("2026-12-18").unwrap());
+    let mut harness = harness(journal);
+    open_member(&mut harness, "ANN WANJIRU");
+    harness.get_by_label("Statement…").click();
+    harness.run();
+    harness.get_by_label("ANN WANJIRU  ·  PF1001  ·  0722 111 201");
+    assert!(harness.query_by_label("Select All").is_none());
+    harness.get_by_label("Covers 1 Nov 2026 to 18 Dec 2026");
+    let combo = egui::accesskit::Role::ComboBox;
+    harness.get_all_by_role(combo).next().unwrap().click();
+    harness.run();
+    harness.get_by_label("Nov 2025 – Oct 2026").click();
+    harness.run();
+    harness.get_by_label("Covers 1 Nov 2025 to 31 Oct 2026");
+    harness.get_all_by_role(combo).nth(1).unwrap().click();
+    harness.run();
+    shot(&mut harness, "financial_period_options");
+    harness.get_by_label("Q2 · Feb – Apr").click();
+    harness.run();
+    harness.get_by_label("Covers 1 Feb 2026 to 30 Apr 2026");
+    harness.get_by_label("Excel").click();
+    harness.run();
+    shot(&mut harness, "member_statement");
+    let dir = tempfile::tempdir().unwrap();
+    crate::dialogs::files::ask::answer(dir.path());
+    harness.get_by_label("Save and open…").click();
+    harness.step();
+    finish_task(&mut harness);
+    harness.get_by_label_contains("Statement saved to");
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    let path = dir.path().join("Statement_ANN WANJIRU_2026-02-01_to_2026-04-30.xlsx");
+    let sheet = loanmaster_core::imports::excel::read_sheet(&path).unwrap();
+    let cells: Vec<_> = sheet.rows.iter().flat_map(|row| row.values()).map(loanmaster_core::imports::excel::cell_text).collect();
+    let content = cells.join("\n");
+    assert!(content.contains("February 01, 2026 to April 30, 2026"));
+    assert!(content.contains("Balance b/f") && content.contains("2026-04-05"));
+    assert!(!content.contains("2026-05-05") && !content.contains("2026-01-05"));
+}
+
+#[test]
+fn statement_filter_finds_pf_numbers_and_flags_hidden_selections() {
+    let mut harness = harness(sample());
+    menu(&mut harness, "Reports", "Statements…");
+    harness.get_by_label_contains("PF1001  ·").click();
+    harness.run();
+    let input = egui::accesskit::Role::TextInput;
+    harness.get_all_by_role(input).min_by_key(|n| n.rect().width() as i32).unwrap().focus();
+    harness.run();
+    harness.get_all_by_role(input).min_by_key(|n| n.rect().width() as i32).unwrap().type_text("pf1003");
+    harness.run();
+    harness.get_by_label_contains("PF1003  ·");
+    harness.get_by_label("1 selected outside this filter will also be included.");
+    harness.get_by_label("Select Shown").click();
+    harness.run();
+    harness.get_by_label("2 selected");
+}
+
 // ------------------------------------------------------------------ tools
+
+#[test]
+fn office_menus_hide_payroll_and_the_member_portal() {
+    let mut harness = harness(sample());
+    for (name, visible, hidden) in [
+        ("Operations", "Ledger Grid (bulk edit)…", "Payroll and month-end close…"),
+        ("Tools", "Settings…", "Member portal…"),
+    ] {
+        harness.get_by_label(name).click();
+        harness.run();
+        harness.get_by_label_contains(visible);
+        assert!(harness.query_by_label_contains(hidden).is_none());
+        harness.key_press(egui::Key::Escape);
+        harness.run();
+    }
+}
+
+#[test]
+fn cents_setting_refreshes_balances_and_survives_reopening_settings() {
+    use loanmaster_core::money::MoneyMode;
+
+    let mut harness = harness(sample());
+    let ann = member_id(&harness, "ANN WANJIRU");
+    let saved = |h: &Harness<'_, LoanMasterApp>| h.state().workspace.as_ref().unwrap().journal.settings().money_mode();
+    assert_eq!(saved(&harness), MoneyMode::WholeShillings);
+    menu(&mut harness, "Tools", "Settings…");
+    harness.get_by_label("Allow cents (2 decimal places)").click();
+    harness.run();
+    shot(&mut harness, "cents_settings");
+    harness.get_by_label("Save").click();
+    harness.run();
+    assert_eq!(saved(&harness), MoneyMode::Cents);
+    harness.get_by_label("202,500.00");
+    open_grid(&mut harness);
+    type_into(&mut harness, "ANN WANJIRU, Oct 2026", "1000.25");
+    assert!(harness.get_all_by_label("1,000.25").count() >= 2, "the cell and its total show cents");
+    harness.get_by_label("Save Changes").click();
+    harness.run();
+    assert_eq!(savings(&harness, "ANN WANJIRU"), 23_500.25);
+    shot(&mut harness, "cents_grid");
+    harness.state_mut().workspace.as_mut().unwrap().open_member(ann);
+    harness.run();
+    harness.get_by_label("23,500.25");
+    harness.get_by_label_contains("Instalment 5,750.00");
+    shot(&mut harness, "cents_member");
+    menu(&mut harness, "Tools", "Settings…");
+    harness.get_by_label("Allow cents (2 decimal places)").click();
+    harness.run();
+    harness.get_by_label("Save").click();
+    harness.run();
+    assert_eq!(saved(&harness), MoneyMode::WholeShillings);
+    harness.get_by_label("23,500");
+    assert_eq!(savings(&harness, "ANN WANJIRU"), 23_500.25);
+}
+
+#[test]
+fn cents_loan_preview_matches_the_issued_instalment() {
+    let journal = sample();
+    journal.settings().set(loanmaster_core::db::settings::USE_CENTS, "true").unwrap();
+    let mut harness = harness(journal);
+    let id = open_member(&mut harness, "DAVID KIPROP");
+    let crate::workspace::Screen::Member(member) = &mut harness.state_mut().workspace.as_mut().unwrap().screen else { unreachable!() };
+    member.new_loan.principal = "1,000.50".into();
+    member.new_loan.months = "4".into();
+    member.new_loan.rate = "0".into();
+    harness.run();
+    harness.get_by_label_contains("250.13 a month");
+    harness.get_by_label("Issue Loan").click();
+    harness.run();
+    let journal = &harness.state().workspace.as_ref().unwrap().journal;
+    let loan = journal.loans().by_ref(id, "L-001").unwrap().unwrap();
+    assert_eq!((loan.principal, loan.installment), (1000.50, 250.13));
+    harness.get_by_label_contains("Instalment 250.13");
+}
 
 #[test]
 fn settings_are_saved_to_the_journal() {
@@ -958,4 +1092,160 @@ fn enter_in_a_filter_box_only_finishes_the_typing() {
     harness.run();
     assert_eq!(harness.state().workspace.as_ref().unwrap().dialogs.len(), 1, "Statements is still open");
     assert!(harness.state().workspace.as_ref().unwrap().task.is_none());
+}
+
+#[test]
+fn opening_a_ledger_from_arrears_protects_unsaved_grid_changes() {
+    let mut harness = harness(sample());
+    let grace = member_id(&harness, "GRACE ACHIENG");
+    open_grid(&mut harness);
+    type_into(&mut harness, "ANN WANJIRU, Oct 2026", "3000");
+
+    // A simulated click uses three 250 ms frames. Allow two in succession.
+    harness.ctx.options_mut(|o| o.input_options.max_double_click_delay = 1.0);
+    let open_from_arrears = |harness: &mut Harness<'_, LoanMasterApp>| {
+        menu(harness, "Reports", "Loans in Arrears…");
+        let due = harness.get_by_label("2026-07-01");
+        due.click();
+        due.click();
+        harness.run();
+        harness.get_by_label_contains("Save them before you open a member's ledger?");
+    };
+    open_from_arrears(&mut harness);
+    harness.get_by_label("Cancel").click();
+    harness.run();
+    assert!(on_grid(&harness));
+    harness.get_by_label_contains("1 unsaved change(s).");
+    assert_eq!(savings(&harness, "ANN WANJIRU"), 22_500.0);
+
+    open_from_arrears(&mut harness);
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+    assert_eq!(savings(&harness, "ANN WANJIRU"), 25_500.0);
+    assert!(matches!(&harness.state().workspace.as_ref().unwrap().screen, crate::workspace::Screen::Member(member) if member.id == grace));
+}
+
+fn confirm_empty_backup(harness: &mut Harness<'_, LoanMasterApp>) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("empty.db");
+    Journal::open_in_memory().unwrap().backup_to(&path).unwrap();
+    harness.state_mut().workspace.as_mut().unwrap().dialogs.push(crate::dialogs::restore::Restore::default().into());
+    harness.run();
+    crate::dialogs::files::ask::answer(&path);
+    harness.get_by_label("Choose a File…").click();
+    harness.run();
+    harness.get_by_label("Restore Journal");
+    harness.get_by_label("Restore").click();
+    harness.run();
+}
+
+#[test]
+fn restore_rechecks_for_unsaved_grid_changes_after_the_picker_opens() {
+    let mut harness = harness(sample());
+    open_grid(&mut harness);
+    type_into(&mut harness, "ANN WANJIRU, Oct 2026", "3000");
+    // Simulate a picker left open before the grid edits were staged.
+    confirm_empty_backup(&mut harness);
+    harness.get_by_label_contains("Save or discard them before restoring.");
+    assert!(on_grid(&harness));
+    assert!(harness.state().workspace.as_ref().unwrap().unsaved().is_some());
+    assert_eq!(member_count(&harness), 10);
+}
+
+#[test]
+fn restoring_clears_dialogs_and_selection_from_the_previous_journal() {
+    let mut harness = harness(sample());
+    open_member(&mut harness, "PETER MWANGI");
+    harness.state_mut().workspace.as_mut().unwrap().dashboard.search = "PF1002".into();
+    menu(&mut harness, "Tools", "Activity Log…");
+    assert_eq!(harness.state().workspace.as_ref().unwrap().dialogs.len(), 1);
+    confirm_empty_backup(&mut harness);
+    harness.get_by_label("Restored");
+    let ws = harness.state().workspace.as_ref().unwrap();
+    assert!(matches!(ws.screen, crate::workspace::Screen::Dashboard));
+    assert!(ws.dialogs.is_empty());
+    assert!(ws.dashboard.search.is_empty());
+    assert_eq!(ws.dashboard.selected, None);
+    assert_eq!(member_count(&harness), 0);
+}
+
+#[test]
+fn unreadable_balances_hide_stale_data_until_retry() {
+    let mut harness = harness(sample());
+    let ann = member_id(&harness, "ANN WANJIRU");
+    let ws = harness.state_mut().workspace.as_mut().unwrap();
+    // Individual rows still read, but the aggregate no longer has amount_cents.
+    ws.journal.conn().execute_batch("CREATE TEMP VIEW posted_savings AS SELECT * FROM main.savings").unwrap();
+    assert!(crate::screens::member::load(&ws.journal, ann).is_err());
+    ws.changed();
+    harness.run();
+    harness.get_by_label_contains("The journal could not be read.");
+    assert!(harness.query_by_label("ANN WANJIRU").is_none());
+    harness.state().workspace.as_ref().unwrap().journal.conn().execute_batch("DROP VIEW temp.posted_savings").unwrap();
+    harness.get_by_label("Retry").click();
+    harness.run();
+    harness.get_by_label("ANN WANJIRU");
+    assert!(harness.query_by_label("Retry").is_none());
+}
+
+#[test]
+fn the_smallest_window_keeps_balances_and_statement_buttons_visible() {
+    let mut harness = harness(sample());
+    harness.set_size(egui::vec2(960.0, 600.0));
+    harness.run();
+    harness.get_by_label("GRACE ACHIENG").click();
+    harness.run();
+    shot(&mut harness, "dashboard_small");
+    let savings = harness.get_by_label("Savings").rect();
+    assert!(savings.right() <= 960.0, "Savings header at {savings:?}");
+    harness.get_by_label("Open Ledger").click();
+    harness.run();
+    harness.get_by_label("Statement…");
+    shot(&mut harness, "member_small");
+    let overdue = harness.get_by_label_contains("OVERDUE SINCE").rect();
+    let details = harness.get_by_label_contains("Instalment 5,750").rect();
+    assert!(!overdue.intersects(details), "Overdue badge {overdue:?} overlaps the loan summary {details:?}");
+    harness.get_by_label("Statement…").click();
+    harness.run();
+    harness.get_by_label("Financial period");
+    let action = harness.get_by_label("Save and open…").rect();
+    assert!(action.right() <= 960.0 && action.bottom() <= 600.0);
+    shot(&mut harness, "statement_small");
+}
+
+#[test]
+fn batch_draft_subjects_use_the_selected_financial_month() {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    let journal = sample();
+    journal.set_today(loanmaster_core::dates::parse("2026-03-18").unwrap());
+    let members = journal.members().all().unwrap();
+    for person in &members[..2] {
+        let address = format!("member{}@example.invalid", person.id);
+        journal.conn().execute("UPDATE individuals SET email=?1 WHERE id=?2", (&address, person.id)).unwrap();
+    }
+    let mut harness = harness(journal);
+    menu(&mut harness, "Reports", "Statements…");
+    for person in &members[..2] {
+        harness.get_by_label_contains(&format!("{}  ·", person.pf_no)).click();
+        harness.run();
+    }
+    harness.get_all_by_role(egui::accesskit::Role::ComboBox).nth(1).unwrap().click();
+    harness.run();
+    harness.get_by_label("February 2026").click();
+    harness.run();
+    harness.get_by_label("Covers 1 Feb 2026 to 28 Feb 2026");
+    harness.get_by_label("Email drafts").click();
+    harness.run();
+    let dir = tempfile::tempdir().unwrap();
+    crate::dialogs::files::ask::answer(dir.path());
+    harness.get_by_label("Generate…").click();
+    harness.step();
+    finish_task(&mut harness);
+    let subject = STANDARD.encode("Member statement, 2026-02-01 to 2026-02-28");
+    for person in &members[..2] {
+        let message = std::fs::read_to_string(dir.path().join(format!("Statement-{}.eml", person.id))).unwrap();
+        assert!(message.contains(&format!("To: member{}@example.invalid", person.id)));
+        assert!(message.contains(&format!("Subject: =?UTF-8?B?{subject}?=")));
+        assert!(message.contains("Content-Type: application/pdf"));
+    }
 }

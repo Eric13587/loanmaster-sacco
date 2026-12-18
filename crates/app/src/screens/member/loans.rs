@@ -4,9 +4,9 @@ use chrono::NaiveDate;
 use eframe::egui::{self, Color32, RichText};
 use egui_extras::{Column, TableBuilder};
 use loanmaster_core::db::model::{LOAN_ACTIVE, LedgerRow, Suspension, event};
-use loanmaster_core::loans::service::{self, terms_for};
+use loanmaster_core::loans::service::{self, terms_for_mode};
 use loanmaster_core::loans::suspensions;
-use loanmaster_core::money::shillings;
+use loanmaster_core::money::MoneyMode;
 use loanmaster_core::{Journal, dates};
 
 use super::{LoanView, MemberData, MemberScreen};
@@ -51,7 +51,7 @@ pub fn show(screen: &mut MemberScreen, ui: &mut egui::Ui, journal: &Journal, dat
                         "Active".into()
                     };
                     let owed = view.rows.last().map(|r| r.balance).unwrap_or(loan.balance);
-                    let line = format!("{}  ·  {state}  ·  {}", loan.reference, shillings(owed));
+                    let line = format!("{}  ·  {state}  ·  {}", loan.reference, data.money.format(owed));
                     if ui.selectable_label(false, line).clicked() {
                         screen.scroll_to = Some(loan.reference.clone());
                     }
@@ -119,13 +119,13 @@ fn new_loan(screen: &mut MemberScreen, ui: &mut egui::Ui, data: &MemberData, las
         ui.add_space(6.0);
         match (principal, months, rate) {
             (Some(principal), Some(months), Some(rate)) => {
-                let terms = terms_for(principal, months, rate);
+                let terms = terms_for_mode(principal, months, rate, data.money);
                 ui.label(
                     RichText::new(format!(
                         "{} a month; {} interest; {} to repay in all.",
-                        shillings(terms.installment),
-                        shillings(terms.interest_total),
-                        shillings(terms.total_repayment)
+                        data.money.format(terms.installment),
+                        data.money.format(terms.interest_total),
+                        data.money.format(terms.total_repayment)
                     ))
                     .small()
                     .color(p.muted),
@@ -144,7 +144,7 @@ fn new_loan(screen: &mut MemberScreen, ui: &mut egui::Ui, data: &MemberData, las
                             }
                         }
                         outcome(actions, "The loan could not be issued", result, |issued| {
-                            format!("Issued {}: {} a month.", issued.reference, shillings(issued.installment))
+                            format!("Issued {}: {} a month.", issued.reference, ws.money.format(issued.installment))
                         });
                     }));
                 }
@@ -207,20 +207,22 @@ fn section(screen: &mut MemberScreen, ui: &mut egui::Ui, journal: &Journal, data
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let term = loan.duration_months.map(|m| format!(" over {m} months")).unwrap_or_default();
                 let mut facts = vec![
-                    format!("Balance {}", shillings(view.rows.last().map(|r| r.balance).unwrap_or(loan.balance))),
-                    format!("Instalment {}", shillings(loan.installment)),
+                    format!("Balance {}", data.money.format(view.rows.last().map(|r| r.balance).unwrap_or(loan.balance))),
+                    format!("Instalment {}", data.money.format(loan.installment)),
                 ];
                 if loan.status == LOAN_ACTIVE {
                     facts.push(format!("Next due {}", loan.due()));
                 }
                 facts.push(format!("{}%{term}", view.rate * 100.0));
-                ui.label(RichText::new(facts.join("   ·   ")).color(p.muted));
+                ui.add(egui::Label::new(RichText::new(facts.join("   ·   ")).color(p.muted)).wrap());
             });
         });
         ui.add_space(6.0);
         actions_row(screen, ui, journal, data, view, last_date, actions);
         ui.add_space(6.0);
-        table(ui, p, journal, data.member.id, view, actions);
+        egui::ScrollArea::horizontal().id_salt(("loan_history", loan.id)).show(ui, |ui| {
+            table(ui, p, journal, data, view, actions);
+        });
     }))
     .response;
     if screen.scroll_to.as_deref() == Some(reference.as_str()) {
@@ -274,7 +276,7 @@ fn actions_row(screen: &mut MemberScreen, ui: &mut egui::Ui, journal: &Journal, 
             actions.push(Action::dialog(loan_dialogs::TopUp::new(member, &reference, after.unwrap_or(last_date), loan.duration_months)));
         }
         if widgets::solid_enabled(ui, active, "Buy Off…", p.purple, &paused).clicked() {
-            actions.push(Action::dialog(buyoff(member, view)));
+            actions.push(Action::dialog(buyoff(member, view, data.money)));
         }
         if suspended {
             if widgets::solid(ui, "▶ Resume…", p.success).clicked() {
@@ -289,35 +291,38 @@ fn actions_row(screen: &mut MemberScreen, ui: &mut egui::Ui, journal: &Journal, 
         }
         ui.menu_button("More ⏷", |ui| {
             if ui.button("Loan Details").clicked() {
-                actions.push(Action::Notice(details(view)));
+                actions.push(Action::Notice(details(view, data.money)));
             }
             let last = view.rows.last();
             if ui.add_enabled(last.is_some(), egui::Button::new("Delete Last Entry…")).clicked()
                 && let Some(row) = last
             {
-                actions.push(Action::dialog(delete_entry(member, &reference, row, true)));
+                actions.push(Action::dialog(delete_entry(member, &reference, row, true, data.money)));
             }
             ui.separator();
             if ui.button(RichText::new("Delete Loan…").color(p.danger)).clicked() {
-                actions.push(Action::dialog(delete_loan(member, view)));
+                actions.push(Action::dialog(delete_loan(member, view, data.money)));
             }
         });
     });
 }
 
-fn details(view: &LoanView) -> Notice {
+fn details(view: &LoanView, money: MoneyMode) -> Notice {
     let loan = &view.loan;
     let owed = loan.balance + loan.interest_balance + loan.unearned_interest;
-    let remaining = if loan.installment > 0.0 { (owed / loan.installment).ceil() as i64 } else { 0 };
+    // Divide minor units so an exact number of payments (e.g. 0.07 / 0.01)
+    // cannot appear to need an extra month through floating-point error.
+    let instalment = (loan.installment * 100.0).round() as u64;
+    let remaining = if instalment > 0 { ((owed * 100.0).round() as u64).div_ceil(instalment) } else { 0 };
     let mut body = format!(
         "Principal lent: {}\nPrincipal outstanding: {}\nInterest charged, unpaid: {}\nInterest still to charge: {}\n\
          Instalment: {} a month (interest {} a month)\nRate: {}%{}\nEstimated months left: {remaining}\nNext due: {}\nStatus: {}",
-        shillings(loan.principal),
-        shillings(loan.balance),
-        shillings(loan.interest_balance),
-        shillings(loan.unearned_interest),
-        shillings(loan.installment),
-        shillings(loan.monthly_interest),
+        money.format(loan.principal),
+        money.format(loan.balance),
+        money.format(loan.interest_balance),
+        money.format(loan.unearned_interest),
+        money.format(loan.installment),
+        money.format(loan.monthly_interest),
         view.rate * 100.0,
         loan.duration_months.map(|m| format!(" over {m} months")).unwrap_or_default(),
         if loan.status == LOAN_ACTIVE { loan.due() } else { "—" },
@@ -329,7 +334,7 @@ fn details(view: &LoanView) -> Notice {
     Notice::info(format!("Loan {}", loan.reference), body)
 }
 
-fn buyoff(member: i64, view: &LoanView) -> Confirm {
+fn buyoff(member: i64, view: &LoanView, money: MoneyMode) -> Confirm {
     let loan = &view.loan;
     let reference = loan.reference.clone();
     let total = loan.balance + loan.interest_balance + loan.unearned_interest;
@@ -339,15 +344,15 @@ fn buyoff(member: i64, view: &LoanView) -> Confirm {
             "Settle {reference} in full on {}?\n\nPrincipal: {}\nInterest charged: {}\nInterest still to charge: {}\n\nTotal to settle: {}\n\n\
              The loan is closed, inclusive of all the interest it was written for.",
             loan.due(),
-            shillings(loan.balance),
-            shillings(loan.interest_balance),
-            shillings(loan.unearned_interest),
-            shillings(total)
+            money.format(loan.balance),
+            money.format(loan.interest_balance),
+            money.format(loan.unearned_interest),
+            money.format(total)
         ),
         "Buy Off",
         move |ws, actions| {
             let result = service::buyoff(&ws.journal, member, &reference, None);
-            outcome(actions, "The loan could not be bought off", result, |paid| format!("{reference} settled for {}.", shillings(paid)));
+            outcome(actions, "The loan could not be bought off", result, |paid| format!("{reference} settled for {}.", money.format(paid)));
         },
     )
 }
@@ -369,7 +374,7 @@ fn resume(journal: &Journal, view: &LoanView) -> Confirm {
     )
 }
 
-pub fn delete_entry(member: i64, reference: &str, row: &LedgerRow, last: bool) -> Confirm {
+pub fn delete_entry(member: i64, reference: &str, row: &LedgerRow, last: bool, money: MoneyMode) -> Confirm {
     let (row_id, reference) = (row.id, reference.to_string());
     let amount = if row.deducted > 0.0 { row.deducted } else { row.added };
     let what = if last { "the last entry" } else { "this entry" };
@@ -386,7 +391,7 @@ pub fn delete_entry(member: i64, reference: &str, row: &LedgerRow, last: bool) -
             "Delete {what} on {reference}?\n\n{}  ·  {}  ·  {}\n\n{effect}\n\nEdit › Undo (Ctrl+Alt+Z) puts it back.",
             row.event_type,
             dates::date_part(&row.date),
-            shillings(amount)
+            money.format(amount)
         ),
         "Delete",
         move |ws, actions| {
@@ -396,12 +401,12 @@ pub fn delete_entry(member: i64, reference: &str, row: &LedgerRow, last: bool) -
     )
 }
 
-fn delete_loan(member: i64, view: &LoanView) -> Confirm {
+fn delete_loan(member: i64, view: &LoanView, money: MoneyMode) -> Confirm {
     let reference = view.loan.reference.clone();
     let owed = view.rows.last().map(|r| r.balance).unwrap_or(view.loan.balance);
     let mut body = format!("Permanently delete {reference} and all {} of its entries?", view.rows.len());
     if owed.abs() > 0.005 {
-        body.push_str(&format!("\n\nThis loan still shows {} outstanding.", shillings(owed)));
+        body.push_str(&format!("\n\nThis loan still shows {} outstanding.", money.format(owed)));
     }
     body.push_str("\n\nThe member's other loans and funds are not affected. A backup is saved first; this cannot be undone in the application.");
     Confirm::new("Delete Loan", body, "Delete Loan", move |ws, actions| {
@@ -421,19 +426,27 @@ fn delete_loan(member: i64, view: &LoanView) -> Confirm {
     .danger()
 }
 
-fn signed(value: f64) -> String {
+fn signed(money: MoneyMode, value: f64) -> String {
     if value.abs() < 0.005 {
         "—".into()
     } else if value > 0.0 {
-        format!("+{}", shillings(value))
+        format!("+{}", money.format(value))
     } else {
-        format!("−{}", shillings(-value))
+        format!("−{}", money.format(-value))
     }
 }
 
-fn table(ui: &mut egui::Ui, p: &Palette, journal: &Journal, member: i64, view: &LoanView, actions: &mut Vec<Action>) {
+fn table(ui: &mut egui::Ui, p: &Palette, journal: &Journal, data: &MemberData, view: &LoanView, actions: &mut Vec<Action>) {
+    let member = data.member.id;
+    let money = data.money;
     let lines = lines(view);
     let reference = view.loan.reference.clone();
+    // Fill the gaps between cells, clipped to the scroll area so the
+    // highlighted row cannot paint over the sidebar when scrolled.
+    let painter = ui.painter().clone();
+    let fill_cell = |ui: &egui::Ui, color: Color32| {
+        painter.rect_filled(ui.max_rect().expand2(ui.spacing().item_spacing * 0.5), 0.0, color);
+    };
     TableBuilder::new(ui)
         .id_salt(("loan_table", &reference))
         .vscroll(false)
@@ -447,7 +460,7 @@ fn table(ui: &mut egui::Ui, p: &Palette, journal: &Journal, member: i64, view: &
         .column(Column::exact(92.0))
         .column(Column::exact(104.0))
         .column(Column::exact(104.0))
-        .column(Column::remainder().at_least(140.0))
+        .column(Column::remainder().at_least(140.0).clip(true))
         .header(24.0, |mut header| {
             for (title, right) in [
                 ("Date", false),
@@ -468,8 +481,8 @@ fn table(ui: &mut egui::Ui, p: &Palette, journal: &Journal, member: i64, view: &
         .body(|body| {
             body.rows(24.0, lines.len(), |mut row| match &lines[row.index()] {
                 Line::Entry(i, entry) => {
-                    let (fill, text): (Option<Color32>, Color32) = match entry.event_type.as_str() {
-                        event::LOAN_ISSUED | event::TOP_UP => (Some(p.accent), Color32::WHITE),
+                    let (fill, text) = match entry.event_type.as_str() {
+                        event::LOAN_ISSUED | event::TOP_UP => (Some(p.accent), theme::text_on(p.accent)),
                         event::INTEREST => (Some(p.warning_bg), p.text),
                         _ => (None, p.text),
                     };
@@ -479,36 +492,46 @@ fn table(ui: &mut egui::Ui, p: &Palette, journal: &Journal, member: i64, view: &
                         event::REPAYMENT | event::BUYOFF => (-entry.principal_portion, -entry.interest_portion, entry.deducted),
                         _ => (entry.added, 0.0, entry.deducted),
                     };
-                    let cells = [
-                        dates::date_part(&entry.date).to_string(),
-                        entry.event_type.clone(),
-                        signed(principal),
-                        signed(interest),
-                        widgets::money_or_dash(payment),
-                        shillings(entry.principal_balance),
-                        shillings(view.gross[*i]),
-                        loanmaster_core::notes::loan_note(&entry.notes),
-                    ];
-                    for (column, value) in cells.into_iter().enumerate() {
-                        row.col(|ui| {
-                            if let Some(fill) = fill {
-                                widgets::fill_cell(ui, fill);
-                            }
-                            let rich = RichText::new(value).color(text);
-                            if (2..=6).contains(&column) { widgets::right(ui, rich) } else { ui.label(rich); }
-                        });
-                    }
-                    let response = row.response();
+                    let note = loanmaster_core::notes::loan_note_mode(&entry.notes, money);
                     let mut tip = format!("Entry #{}", entry.id);
                     if entry.is_edited != 0.0 {
                         tip.push_str(" · edited by hand");
                     }
-                    // The note as it was written, where the screen words it for the member.
-                    if !entry.notes.trim().is_empty() && loanmaster_core::notes::loan_note(&entry.notes) != entry.notes.trim() {
+                    if !note.is_empty() {
+                        tip.push('\n');
+                        tip.push_str(&note);
+                    }
+                    if !entry.notes.trim().is_empty() && note != entry.notes.trim() {
                         tip.push_str(&format!("\nNoted as written: {}", entry.notes.trim()));
                     }
-                    let response = response.on_hover_text(tip);
-                    response.context_menu(|ui| entry_menu(ui, member, &reference, entry, actions));
+                    let cells = [
+                        dates::date_part(&entry.date).to_string(),
+                        entry.event_type.clone(),
+                        signed(money, principal),
+                        signed(money, interest),
+                        widgets::money_or_dash(money, payment),
+                        money.format(entry.principal_balance),
+                        money.format(view.gross[*i]),
+                        note,
+                    ];
+                    for (column, value) in cells.into_iter().enumerate() {
+                        row.col(|ui| {
+                            if let Some(fill) = fill {
+                                fill_cell(ui, fill);
+                            }
+                            let rich = RichText::new(value).color(text);
+                            match column {
+                                2..=6 => widgets::right(ui, rich),
+                                7 => {
+                                    // The row tooltip carries the full note in the theme's regular text color.
+                                    ui.add(egui::Label::new(rich).truncate().show_tooltip_when_elided(false).selectable(false));
+                                }
+                                _ => { ui.label(rich); }
+                            }
+                        });
+                    }
+                    let response = row.response().on_hover_text(tip);
+                    response.context_menu(|ui| entry_menu(ui, member, &reference, entry, money, actions));
                 }
                 Line::Band(span) => {
                     let end = span.end();
@@ -525,7 +548,7 @@ fn table(ui: &mut egui::Ui, p: &Palette, journal: &Journal, member: i64, view: &
                     }
                     for column in 0..8 {
                         row.col(|ui| {
-                            widgets::fill_cell(ui, p.warning_bg);
+                            fill_cell(ui, p.warning_bg);
                             match column {
                                 0 => {
                                     ui.label(RichText::new(dates::date_part(&span.start_date)).color(p.warning));
@@ -533,16 +556,16 @@ fn table(ui: &mut egui::Ui, p: &Palette, journal: &Journal, member: i64, view: &
                                 1 => {
                                     ui.label(RichText::new("⏸ Suspended").strong().color(p.warning));
                                 }
+                                2 if span.status == "active"
+                                    && ui.small_button("Resume…").on_hover_text("End this suspension and resume deductions").clicked() =>
+                                {
+                                    actions.push(Action::dialog(resume(journal, view)));
+                                }
+                                3 if ui.small_button("Clear…").on_hover_text("Remove this suspension — any months it skipped are deducted").clicked() => {
+                                    actions.push(Action::dialog(loan_dialogs::ClearSuspension::new(span.id, member, &reference, span)));
+                                }
                                 7 => {
-                                    ui.label(RichText::new(&note).italics().color(p.muted));
-                                    if span.status == "active"
-                                        && ui.small_button("Resume…").on_hover_text("End this suspension and resume deductions").clicked()
-                                    {
-                                        actions.push(Action::dialog(resume(journal, view)));
-                                    }
-                                    if ui.small_button("Clear…").on_hover_text("Remove this suspension — any months it skipped are deducted").clicked() {
-                                        actions.push(Action::dialog(loan_dialogs::ClearSuspension::new(span.id, member, &reference, span)));
-                                    }
+                                    ui.add(egui::Label::new(RichText::new(&note).italics().color(p.muted)).truncate());
                                 }
                                 _ => {}
                             }
@@ -553,7 +576,7 @@ fn table(ui: &mut egui::Ui, p: &Palette, journal: &Journal, member: i64, view: &
         });
 }
 
-fn entry_menu(ui: &mut egui::Ui, member: i64, reference: &str, entry: &LedgerRow, actions: &mut Vec<Action>) {
+fn entry_menu(ui: &mut egui::Ui, member: i64, reference: &str, entry: &LedgerRow, money: MoneyMode, actions: &mut Vec<Action>) {
     if ui.button("Change Date…").clicked() {
         actions.push(Action::dialog(loan_dialogs::EntryDate::new(member, entry)));
     }
@@ -573,6 +596,6 @@ fn entry_menu(ui: &mut egui::Ui, member: i64, reference: &str, entry: &LedgerRow
     }
     ui.separator();
     if ui.button("Delete Entry…").clicked() {
-        actions.push(Action::dialog(delete_entry(member, reference, entry, false)));
+        actions.push(Action::dialog(delete_entry(member, reference, entry, false, money)));
     }
 }

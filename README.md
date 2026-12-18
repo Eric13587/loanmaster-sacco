@@ -11,8 +11,9 @@ single-file "journal" database that can live on a shared drive.
 
 The optional [member portal](mobile/README.md) provides a read-only Android
 and installable web app. Try the offline fictional account without a Firebase
-project. Live access requires explicit setup and publication by an authorised
-operator through Tools → Member portal.
+project. Live access requires setup and publication by an authorised operator.
+The desktop Member portal menu is temporarily hidden. Existing publications
+are unaffected.
 
 See the [migration notes](docs/rust-migration.md) for journal compatibility,
 validation, and workflow changes from 1.x. The Ledger Grid replaces the old
@@ -24,13 +25,35 @@ mass operations. The general ledger and journal repair tools were removed.
 
 ## Office workflows
 
+- **Tools › Settings › Financial › Allow cents (2 decimal places)** enables cents for this journal. Balances, statements and reports show two decimal places. New and recalculated loan instalments round up to the next cent when needed. The last deduction takes only the remaining balance. For example, a total of KSh 1,000 over three months gives payments of KSh 333.34, 333.34 and 333.32. The default is whole shillings. Changing this setting leaves posted entries and existing loan terms intact.
+- **Print a member statement** from the member's ledger with **Statement…**, or right-click a dashboard row and choose **Statement…**. Select **Financial year**, choose a year, then choose the full year, a quarter, or a month under **Financial period**. The year starts in the month set under Tools › Settings. The current year defaults to year to date. Periods in progress stop at today. Check the dates shown and choose **Save and open…** to print from your PDF viewer or spreadsheet application.
+- **Reports › Statements** uses the same periods for batches. Search by name, PF number or phone. Checked members stay selected when the filter changes. **Whole history** starts at each member's first loan or savings entry. **Custom dates** includes the entire first and last months. Use **Customize columns** to change the fields or their order. Folder exports include the date range and keep earlier files by numbering duplicates.
 - **Reports › Document builder** exports a selected dataset to PDF or Excel. Choose and reorder fields, edit the letterhead, title and subtitle, and toggle the journal logo (the default is `kaswa_n.png`). Member financial overview combines roster, loan and savings balances in one row per member. Transaction datasets retain one row per posting.
 - **Email drafts** open in classic Outlook on Windows or an attachment-capable `xdg-email` client on Linux. The builder attaches the generated document and leaves the recipient for the operator. Under Reports › Statements, select one member with a saved email address to open a private draft, or select several to save one individually addressed .eml draft per member with their own statement attached. The operator reviews the attachment and sends from the mail client.
-- **Operations › Payroll and month-end close** accepts three workbook columns with a header, or pasted rows without a header: PF number (text, including any leading zeros), expected deduction and actual deduction. Optionally append four deduction allocation columns (loan, savings, Christmas and benevolent). When supplied, each fund must agree before close. Compare these amounts with journal repayments, savings and Christmas deposits, and benevolent contributions for the month. This comparison assumes those deposits are payroll-funded. The bank remittance must equal deductions, and each posted amount must match payroll before sign-off. Record reasons for differences from expectations. Export the signed close as PDF or Excel. Request reopening and have a different officer approve it to change closed postings.
-- **Operator access** uses the signed-in operating system account. An administrator first registers their own account on the Payroll screen and assigns officers. Unlisted accounts then have reviewer access. Exit payouts with funds require a request and confirmation from another officer. Give staff distinct OS accounts and retain file-share permissions on journals and backups. Access rules apply inside this application.
+- **Payroll and month-end close** is temporarily hidden in the desktop menus, including the operator controls on that screen. Existing closed periods and access rules remain in force.
+- **Operator access** uses the signed-in operating system account. In journals with registered operators, unlisted accounts have reviewer access. Exit payouts with funds require a request and confirmation from another officer. Give staff distinct OS accounts and retain file-share permissions on journals and backups. Access rules apply inside this application.
 - **Tools › Configure secondary backup** saves and verifies a snapshot immediately and on subsequent opens by a writer. Choose a different drive or protected share. Verify backup file checks structure, references and cent records. Secondary copies are retained until your organization removes them.
 - **Schema 14** adds payroll decisions, approvals and integer-cent posting records. Payroll and fund totals use integer cents. Fund statements and loan posting reads use the cent records. Loan accrual calculations and the original compatibility columns retain their existing representation. Test upgrades using a copy. Use the pre-upgrade backup if returning to the previous Rust release.
 - **Windows distribution** builds installer and portable downloads with checksums for version tags matching `v*.*.*`. CI installs the application and runs its journal self-test before publishing the release.
+
+<details>
+<summary>Payroll reference for builds with the menu enabled</summary>
+
+An administrator registers their own account on the Payroll screen and
+assigns officers. **Operations › Payroll and month-end close** accepts a
+workbook with a header or pasted rows without a header. Supply the PF number
+as text, including any leading zeros, followed by the expected and actual
+deductions. Optional allocation columns cover loans, savings, Christmas and
+benevolent contributions, in that order.
+
+Compare the deductions with the month's journal repayments and deposits.
+The comparison assumes those deposits are payroll-funded. Each posted amount
+and any supplied allocation must match payroll, and the bank remittance must
+equal deductions. Record reasons for differences from expectations. Export
+the signed close as PDF or Excel. To change closed postings, request
+reopening and have a different officer approve it.
+
+</details>
 
 ## Windows downloads
 
@@ -83,6 +106,7 @@ cargo run --release -p loanmaster -- path/to/journal.db
 ```
 
 On first launch, create a new journal (`.db` file) or open an existing one.
+Use **Create New Journal** with a new file name. Recent journals, **Open Existing Journal** and the desktop command-line path require an existing journal. If a shared drive is unavailable, reconnect it and open the original file.
 Before upgrading, make a separate copy of your journal and test 2.0 with that copy.
 A 1.x journal must be at schema version 12: if 2.0 refuses one, open it once
 in LoanMaster 1.x, which brings it up to date. This branch then upgrades the copy to schema 14. Use this build for subsequent edits.
@@ -132,8 +156,8 @@ on every push to `main`.
 
 ## Data safety
 
-- **Automatic backups** — every time the app opens a journal it snapshots it
-  to a `backups/` folder next to the journal file (last 10 kept). Imports,
+- **Automatic backups** — when a writer opens an existing journal the app snapshots it
+  to a `backups/` folder next to the journal file (last 10 kept). A warning appears if the local backup fails. Imports,
   restores and other changes that cannot be undone take a named copy first,
   and Tools › Restore From Backup brings any of them back.
 - **Integrity check** — SQLite `quick_check` runs on open; a damaged journal
@@ -161,5 +185,5 @@ setup.iss         Windows installer (Inno Setup)
 
 ## Known limitations
 
-- Loan schedules still use floating-point interest calculations with legacy rounding. Posted cash amounts are stored in integer cents alongside the original compatibility columns.
+- Loan schedules use floating-point interest calculations with the journal's rounding preference. Posted cash amounts are stored in integer cents alongside the original compatibility columns.
 - Operator roles apply to LoanMaster. Direct access to SQLite and backups is governed by operating system permissions.

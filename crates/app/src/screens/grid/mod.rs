@@ -48,9 +48,6 @@ pub struct GridScreen {
     benevolent: Page<FundSheet>,
     loans: Page<LoanSheet>,
     help: bool,
-    /// Where the user asked to go while changes were staged, and how the
-    /// question names it.
-    leaving: Option<(Action, &'static str)>,
 }
 
 impl Default for GridScreen {
@@ -68,7 +65,6 @@ impl GridScreen {
             benevolent: Page::new(FundSheet(Fund::Benevolent)),
             loans: Page::new(LoanSheet),
             help: false,
-            leaving: None,
         }
     }
 
@@ -120,38 +116,20 @@ impl GridScreen {
         self.loans.discard_all();
     }
 
-    /// Go somewhere else — after asking, when that would throw work away.
-    fn leave(&mut self, action: Action, what: &'static str, actions: &mut Vec<Action>) {
-        if self.unsaved().is_some() {
-            self.leaving = Some((action, what));
-        } else {
-            actions.push(action);
-        }
-    }
-
     pub fn show(&mut self, ui: &mut egui::Ui, journal: &Journal, revision: u64, keys: bool, actions: &mut Vec<Action>) {
         let p = theme::palette(ui.ctx());
         let ctx = ui.ctx().clone();
         egui::Panel::top("grid_header").frame(egui::Frame::new().fill(p.card).inner_margin(egui::Margin::symmetric(18, 10))).show(ui, |ui| {
             self.header(ui, actions);
         });
-        let mut local = Vec::new();
         egui::CentralPanel::default().frame(egui::Frame::new().fill(p.background).inner_margin(egui::Margin::symmetric(14, 8))).show(ui, |ui| {
             match self.tab {
-                Tab::Savings => self.savings.show(ui, journal, revision, keys, &mut local),
-                Tab::Christmas => self.christmas.show(ui, journal, revision, keys, &mut local),
-                Tab::Benevolent => self.benevolent.show(ui, journal, revision, keys, &mut local),
-                Tab::Loans => self.loans.show(ui, journal, revision, keys, &mut local),
+                Tab::Savings => self.savings.show(ui, journal, revision, keys, actions),
+                Tab::Christmas => self.christmas.show(ui, journal, revision, keys, actions),
+                Tab::Benevolent => self.benevolent.show(ui, journal, revision, keys, actions),
+                Tab::Loans => self.loans.show(ui, journal, revision, keys, actions),
             }
         });
-        // A page opening a member's ledger leaves the grid, so it is asked
-        // about like the Back button.
-        for action in local {
-            match action {
-                Action::OpenMember(_) => self.leave(action, "open a member's ledger", actions),
-                other => actions.push(other),
-            }
-        }
         if keys && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::F1)) {
             self.help = !self.help;
         }
@@ -164,14 +142,13 @@ impl GridScreen {
             };
             help::show(&ctx, &mut self.help, self.tab.help(), label, ops);
         }
-        self.confirm_leaving(&ctx, journal, actions);
     }
 
     fn header(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         let p = theme::palette(ui.ctx());
         ui.horizontal(|ui| {
             if ui.button("⬅ Dashboard").clicked() {
-                self.leave(Action::ShowDashboard, "close the grid", actions);
+                actions.push(Action::ShowDashboard);
             }
             ui.add_space(8.0);
             ui.label(RichText::new("Ledger Grid").size(20.0).strong());
@@ -210,47 +187,5 @@ impl GridScreen {
                 }
             }
         });
-    }
-
-    fn confirm_leaving(&mut self, ctx: &egui::Context, journal: &Journal, actions: &mut Vec<Action>) {
-        let Some((_, what)) = &self.leaving else { return };
-        let what = *what;
-        let detail = self.unsaved().unwrap_or_default();
-        let p = theme::palette(ctx);
-        let (mut save, mut discard, mut cancel) = (false, false, false);
-        let response = egui::Modal::new(egui::Id::new("grid_leaving")).show(ctx, |ui| {
-            ui.set_max_width(480.0);
-            ui.heading("Unsaved Changes");
-            ui.add_space(4.0);
-            ui.label(format!("There are unsaved changes ({detail}).\n\nSave them before you {what}?"));
-            crate::dialogs::footer(ui, |ui| {
-                // Enter saves: the answer that loses nothing.
-                if crate::widgets::primary(ui, "Save Changes", p.success) {
-                    save = true;
-                }
-                if ui.button(RichText::new("Discard").color(p.danger)).clicked() {
-                    discard = true;
-                }
-                if ui.button("Cancel").clicked() {
-                    cancel = true;
-                }
-            });
-        });
-        if save {
-            // A refused change keeps the grid open, its reason in red.
-            if self.save_all(journal, actions)
-                && let Some((action, _)) = self.leaving.take()
-            {
-                actions.push(action);
-            }
-            self.leaving = None;
-        } else if discard {
-            self.discard();
-            if let Some((action, _)) = self.leaving.take() {
-                actions.push(action);
-            }
-        } else if cancel || response.should_close() {
-            self.leaving = None;
-        }
     }
 }

@@ -17,7 +17,7 @@ use crate::Journal;
 use crate::dates;
 use crate::db::loans::OverdueLoan;
 use crate::error::Result;
-use crate::money::{ceil, total};
+use crate::money::{MoneyMode, round2, total};
 
 /// SACCO classification by days in arrears (SASRA): label, first day, last day.
 pub const BANDS: [(&str, i64, Option<i64>); 5] = [
@@ -68,6 +68,10 @@ pub struct ArrearsRow {
 
 /// Overdue loans as arrears rows, worst first.
 pub fn build_rows(loans: &[OverdueLoan], as_of: &str) -> Vec<ArrearsRow> {
+    build_rows_with_mode(loans, as_of, MoneyMode::default())
+}
+
+fn build_rows_with_mode(loans: &[OverdueLoan], as_of: &str, mode: MoneyMode) -> Vec<ArrearsRow> {
     let Some(today) = dates::parse(as_of) else { return Vec::new() };
     let mut rows: Vec<ArrearsRow> = loans
         .iter()
@@ -92,9 +96,9 @@ pub fn build_rows(loans: &[OverdueLoan], as_of: &str) -> Vec<ArrearsRow> {
                 next_due_date: dates::date_part(&loan.next_due_date).to_string(),
                 days,
                 months_missed: missed,
-                installment: ceil(loan.installment),
-                overdue_amount: ceil(overdue),
-                balance: ceil(loan.balance),
+                installment: mode.report(loan.installment),
+                overdue_amount: mode.report(overdue),
+                balance: mode.report(loan.balance),
                 band: classify(days),
                 suspended: loan.is_suspended,
                 suspend_until: loan.suspend_until.clone().unwrap_or_default(),
@@ -126,8 +130,8 @@ pub fn summarize(rows: &[ArrearsRow]) -> Summary {
     Summary {
         loans: rows.len(),
         members: rows.iter().map(|r| r.member_id).collect::<HashSet<_>>().len(),
-        overdue_amount: total(rows.iter().map(|r| r.overdue_amount)),
-        balance: total(rows.iter().map(|r| r.balance)),
+        overdue_amount: round2(total(rows.iter().map(|r| r.overdue_amount))),
+        balance: round2(total(rows.iter().map(|r| r.balance))),
         suspended: rows.iter().filter(|r| r.suspended).count(),
         worst_days: rows.iter().map(|r| r.days).max().unwrap_or(0),
     }
@@ -136,7 +140,7 @@ pub fn summarize(rows: &[ArrearsRow]) -> Summary {
 /// Arrears straight from a journal, as at `as_of` (default today).
 pub fn arrears(journal: &Journal, as_of: Option<&str>) -> Result<Vec<ArrearsRow>> {
     let as_of = as_of.map(str::to_string).unwrap_or_else(|| dates::format(journal.today()));
-    Ok(build_rows(&journal.loans().overdue(&as_of)?, &as_of))
+    Ok(build_rows_with_mode(&journal.loans().overdue(&as_of)?, &as_of, journal.settings().money_mode()))
 }
 
 #[cfg(test)]

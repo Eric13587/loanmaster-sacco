@@ -7,6 +7,36 @@
 //! `f64::round` would give `0.13` and `2.68`. Rust's fixed-precision formatting
 //! rounds the exact value the same way Python does, so it is the definition.
 
+/// The journal's precision for new loan terms, screens and printed amounts.
+/// Posted values and editable fields retain their original precision in either mode.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MoneyMode {
+    #[default]
+    WholeShillings,
+    Cents,
+}
+
+impl MoneyMode {
+    pub fn decimals(self) -> usize {
+        match self {
+            Self::WholeShillings => 0,
+            Self::Cents => 2,
+        }
+    }
+
+    pub fn format(self, value: f64) -> String {
+        format_money(value, self.decimals())
+    }
+
+    /// Printed amounts historically round up, while screen values round to nearest.
+    pub fn report(self, value: f64) -> f64 {
+        match self {
+            Self::WholeShillings => ceil(value),
+            Self::Cents => round2(value) + 0.0,
+        }
+    }
+}
+
 /// Round to two places, as `round(x, 2)` does in the journal's history.
 pub fn round2(value: f64) -> f64 {
     round_places(value, 2)
@@ -68,7 +98,7 @@ pub fn total(values: impl IntoIterator<Item = f64>) -> f64 {
     values.into_iter().fold(0.0, |sum, v| sum + v)
 }
 
-/// Whole shillings, the way every grid and statement shows them.
+/// Whole shillings, independent of journal settings.
 pub fn shillings(value: f64) -> String {
     format_money(value, 0)
 }

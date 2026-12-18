@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use eframe::egui;
+use loanmaster_core::money::MoneyMode;
 use loanmaster_core::undo::UndoStack;
 use loanmaster_core::{Journal, Result};
 
@@ -19,6 +20,12 @@ pub enum Screen {
     Grid(Box<GridScreen>),
 }
 
+#[derive(Clone, Copy)]
+pub enum JournalIntent {
+    Open,
+    Create,
+}
+
 pub struct Workspace {
     pub journal: Journal,
     pub path: PathBuf,
@@ -32,6 +39,7 @@ pub struct Workspace {
     pub status: Option<String>,
     pub org_name: String,
     pub dark: bool,
+    pub money: MoneyMode,
     /// The date last used in a dialog, offered again in the next one.
     pub last_date: chrono::NaiveDate,
     /// Long work under way, shown with its progress.
@@ -43,6 +51,7 @@ impl Workspace {
         let org_name = journal.settings().org_name();
         let dark = journal.settings().app_theme() == "Dark";
         Workspace {
+            money: journal.settings().money_mode(),
             journal,
             path,
             screen: Screen::Dashboard,
@@ -60,12 +69,21 @@ impl Workspace {
 
     /// Open a journal, taking the on-open backup, and say what needs saying
     /// about the file.
-    pub fn open(path: &Path) -> Result<(Workspace, Vec<Notice>)> {
+    pub fn open(path: &Path, intent: JournalIntent) -> Result<(Workspace, Vec<Notice>)> {
         let user = loanmaster_core::office::principal()?;
-        let journal = Journal::open_for_operator(path,&user)?;
+        let journal = match intent {
+            JournalIntent::Open => Journal::open_for_operator(path, &user)?,
+            JournalIntent::Create => Journal::create_for_operator(path, &user)?,
+        };
         let reviewer = loanmaster_core::office::role(&journal,&user)? == "reviewer";
         let report = journal.report().clone();
         let mut notices = Vec::new();
+        if !reviewer && !report.created && report.backup.is_none() {
+            notices.push(Notice::warning(
+                "Automatic backup failed",
+                "LoanMaster opened this journal but could not confirm a new local backup. Check free space and write access to the backups folder next to the journal. Make a separate backup before editing.",
+            ));
+        }
         if !reviewer && !report.created && report.integrity_ok {
             let dir = journal.settings().get("secondary_backup_dir")?;
             if !dir.is_empty() && let Err(e) = journal.secondary_backup(Path::new(&dir)) {
@@ -110,6 +128,7 @@ impl Workspace {
         self.revision += 1;
         self.org_name = self.journal.settings().org_name();
         self.dark = self.journal.settings().app_theme() == "Dark";
+        self.money = self.journal.settings().money_mode();
     }
 
     pub fn open_member(&mut self, id: i64) {
@@ -176,7 +195,7 @@ impl Workspace {
         let Workspace { dialogs, journal, .. } = self;
         let mut index = 0;
         while index < dialogs.len() {
-            if dialogs[index].show(ctx, journal, actions) {
+            if dialogs[index].show(ctx, journal, self.money, actions) {
                 index += 1;
             } else {
                 dialogs.remove(index);
@@ -188,5 +207,36 @@ impl Workspace {
             self.task = None;
             done(actions);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn failed_local_backup_warns_the_writer_only_on_reopen() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("j.db");
+        // A regular file makes the backup directory unavailable on all platforms.
+        std::fs::write(dir.path().join("backups"), b"blocked").unwrap();
+        assert!(Workspace::open(&path, JournalIntent::Open).is_err());
+        assert!(!path.exists());
+        let (workspace, notices) = Workspace::open(&path, JournalIntent::Create).unwrap();
+        assert!(notices.is_empty());
+        workspace.journal.close();
+
+        let (workspace, notices) = Workspace::open(&path, JournalIntent::Open).unwrap();
+        assert_eq!(notices.len(), 1);
+        assert_eq!(notices[0].title, "Automatic backup failed");
+        workspace.journal.close();
+
+        let journal = Journal::open(&path, Default::default()).unwrap();
+        let other = format!("{}-other", loanmaster_core::office::principal().unwrap());
+        loanmaster_core::office::set_role(&journal, &other, &other, "administrator").unwrap();
+        journal.close();
+        let (reader, notices) = Workspace::open(&path, JournalIntent::Open).unwrap();
+        assert!(reader.journal.conn().is_readonly("main").unwrap());
+        assert!(notices.is_empty());
     }
 }

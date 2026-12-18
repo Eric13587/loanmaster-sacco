@@ -5,12 +5,13 @@ use std::collections::HashMap;
 use eframe::egui::{self, RichText};
 use egui_extras::{Column, TableBuilder};
 use loanmaster_core::db::model::Fund;
-use loanmaster_core::money::shillings;
+use loanmaster_core::money::MoneyMode;
 use loanmaster_core::{Journal, Result, dates, membership};
 
 use crate::app::{Action, Notice};
 use crate::dialogs::confirm::Confirm;
 use crate::dialogs::member::{Leave, MemberForm};
+use crate::dialogs::statements::Statements;
 use crate::theme;
 use crate::widgets;
 
@@ -90,11 +91,14 @@ pub struct Dashboard {
     pub search: String,
     pub selected: Option<i64>,
     data: Option<(u64, Data)>,
-    problem: Option<String>,
+    problem: Option<(u64, String)>,
 }
 
 impl Dashboard {
-    fn data(&mut self, journal: &Journal, revision: u64) -> Option<&Data> {
+    fn refresh(&mut self, journal: &Journal, revision: u64) {
+        if self.problem.as_ref().is_some_and(|(r, _)| *r == revision) {
+            return;
+        }
         if self.data.as_ref().is_none_or(|(r, _)| *r != revision) {
             match load(journal) {
                 Ok(data) => {
@@ -103,14 +107,14 @@ impl Dashboard {
                 }
                 Err(e) => {
                     log::error!("Could not read the dashboard: {e}");
-                    self.problem = Some(e.to_string());
+                    self.data = None;
+                    self.problem = Some((revision, e.to_string()));
                 }
             }
         }
-        self.data.as_ref().map(|(_, d)| d)
     }
 
-    pub fn show(&mut self, ui: &mut egui::Ui, journal: &Journal, revision: u64, org_name: &str, actions: &mut Vec<Action>) {
+    pub fn show(&mut self, ui: &mut egui::Ui, journal: &Journal, revision: u64, org_name: &str, money: MoneyMode, actions: &mut Vec<Action>) {
         let p = theme::palette(ui.ctx());
         egui::Panel::top("dashboard_header")
             .frame(egui::Frame::new().fill(p.header).inner_margin(egui::Margin::symmetric(24, 12)))
@@ -138,12 +142,16 @@ impl Dashboard {
             });
 
         egui::CentralPanel::default().frame(egui::Frame::new().fill(p.background).inner_margin(egui::Margin::symmetric(28, 18))).show(ui, |ui| {
-            if self.data(journal, revision).is_none() {
-                ui.colored_label(p.danger, format!("The journal could not be read: {}", self.problem.clone().unwrap_or_default()));
+            self.refresh(journal, revision);
+            if let Some((_, problem)) = &self.problem {
+                ui.colored_label(p.danger, format!("The journal could not be read. {problem}"));
+                if ui.button("Retry").clicked() {
+                    self.problem = None;
+                }
                 return;
             }
             let Some((_, data)) = &self.data else { return };
-            tiles(ui, &data.totals, actions);
+            tiles(ui, &data.totals, money, actions);
             ui.add_space(14.0);
             ui.add(
                 egui::TextEdit::singleline(&mut self.search)
@@ -160,7 +168,15 @@ impl Dashboard {
             } else {
                 format!("{} of {} members match “{search}”", shown.len(), data.lines.len())
             };
-            ui.label(RichText::new(heading).strong().color(p.muted));
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(heading).strong().color(p.muted));
+                let selected = shown.iter().find(|line| Some(line.id) == self.selected);
+                let open = ui.add_enabled(selected.is_some(), egui::Button::new("Open Ledger"))
+                    .on_disabled_hover_text("Select a member in the list first");
+                if open.clicked() && let Some(line) = selected {
+                    actions.push(Action::OpenMember(line.id));
+                }
+            });
             ui.add_space(4.0);
             if data.lines.is_empty() {
                 ui.add_space(30.0);
@@ -172,20 +188,20 @@ impl Dashboard {
                 ui.vertical_centered(|ui| ui.label(RichText::new(format!("No members match “{search}”.")).color(p.muted)));
                 return;
             }
-            if let Some(clicked) = table(ui, journal, &shown, self.selected, actions) {
+            if let Some(clicked) = table(ui, journal, &shown, self.selected, money, actions) {
                 self.selected = Some(clicked);
             }
         });
     }
 }
 
-fn tiles(ui: &mut egui::Ui, totals: &Totals, actions: &mut Vec<Action>) {
+fn tiles(ui: &mut egui::Ui, totals: &Totals, money: MoneyMode, actions: &mut Vec<Action>) {
     let p = theme::palette(ui.ctx());
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 14.0;
         widgets::stat_tile(ui, p, &format!("{}", totals.members), "Members", p.text, false);
         widgets::stat_tile(ui, p, &format!("{}", totals.active_loans), "Active Loans", p.text, false);
-        widgets::stat_tile(ui, p, &shillings(totals.outstanding), "Outstanding", p.text, false);
+        widgets::stat_tile(ui, p, &money.format(totals.outstanding), "Outstanding", p.text, false);
         let arrears_colour = if totals.arrears > 0 { p.danger } else { p.text };
         if widgets::stat_tile(ui, p, &format!("{}", totals.arrears), "Loans in Arrears", arrears_colour, true)
             .on_hover_text("Who is behind on a loan, and by how much — with a printable list")
@@ -193,25 +209,27 @@ fn tiles(ui: &mut egui::Ui, totals: &Totals, actions: &mut Vec<Action>) {
         {
             actions.push(Action::dialog(crate::dialogs::arrears::Arrears::default()));
         }
-        widgets::stat_tile(ui, p, &shillings(totals.savings), "Total Savings", p.text, false);
+        widgets::stat_tile(ui, p, &money.format(totals.savings), "Total Savings", p.text, false);
     });
 }
 
 /// The member table. Returns the member clicked, if any.
-fn table(ui: &mut egui::Ui, journal: &Journal, lines: &[&Line], selected: Option<i64>, actions: &mut Vec<Action>) -> Option<i64> {
+fn table(ui: &mut egui::Ui, journal: &Journal, lines: &[&Line], selected: Option<i64>, money: MoneyMode, actions: &mut Vec<Action>) -> Option<i64> {
     let p = theme::palette(ui.ctx());
     let mut clicked = None;
     egui::Frame::new().fill(p.card).stroke(egui::Stroke::new(1.0, p.border)).corner_radius(10).inner_margin(6).show(ui, |ui| {
         widgets::clickable_rows(ui);
+        // Keep the scrollbar off the rightmost digits in the savings column.
+        ui.spacing_mut().scroll.floating = false;
         TableBuilder::new(ui)
             .striped(true)
             .sense(egui::Sense::click())
             .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
-            .column(Column::remainder().at_least(220.0))
+            .column(Column::remainder().at_least(160.0).clip(true))
             .column(Column::exact(90.0))
             .column(Column::exact(130.0))
-            .column(Column::exact(120.0))
-            .column(Column::exact(70.0))
+            .column(Column::exact(110.0))
+            .column(Column::exact(55.0))
             .column(Column::exact(130.0))
             .column(Column::exact(130.0))
             .header(26.0, |mut header| {
@@ -227,7 +245,7 @@ fn table(ui: &mut egui::Ui, journal: &Journal, lines: &[&Line], selected: Option
                     let line = lines[row.index()];
                     row.set_selected(selected == Some(line.id));
                     row.col(|ui| {
-                        ui.label(RichText::new(&line.name).strong());
+                        ui.add(egui::Label::new(RichText::new(&line.name).strong()).truncate());
                     });
                     row.col(|ui| {
                         ui.label(&line.pf_no);
@@ -243,8 +261,8 @@ fn table(ui: &mut egui::Ui, journal: &Journal, lines: &[&Line], selected: Option
                         }
                     });
                     row.col(|ui| widgets::right(ui, if line.loans > 0 { line.loans.to_string() } else { "—".into() }));
-                    row.col(|ui| widgets::right(ui, widgets::money_or_dash(line.owed)));
-                    row.col(|ui| widgets::right(ui, widgets::money_or_dash(line.savings)));
+                    row.col(|ui| widgets::right(ui, widgets::money_or_dash(money, line.owed)));
+                    row.col(|ui| widgets::right(ui, widgets::money_or_dash(money, line.savings)));
                     let response = row.response();
                     if response.clicked() {
                         clicked = Some(line.id);
@@ -263,6 +281,9 @@ fn table(ui: &mut egui::Ui, journal: &Journal, lines: &[&Line], selected: Option
 fn member_menu(ui: &mut egui::Ui, journal: &Journal, line: &Line, actions: &mut Vec<Action>) {
     if ui.button("Open Ledger").clicked() {
         actions.push(Action::OpenMember(line.id));
+    }
+    if ui.button("Statement…").clicked() {
+        actions.push(Statements::open(journal, Some(line.id)));
     }
     if ui.button("Edit Details…").clicked() {
         match MemberForm::edit(journal, line.id) {

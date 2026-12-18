@@ -16,7 +16,7 @@ pub mod startup;
 pub fn show(ui: &mut egui::Ui, ws: &mut Workspace, keys: bool, actions: &mut Vec<Action>) {
     let Workspace { screen, journal, dashboard, revision, org_name, last_date, .. } = ws;
     match screen {
-        Screen::Dashboard => dashboard.show(ui, journal, *revision, org_name, actions),
+        Screen::Dashboard => dashboard.show(ui, journal, *revision, org_name, ws.money, actions),
         Screen::Member(member) => member.show(ui, journal, *revision, *last_date, actions),
         Screen::Grid(grid) => grid.show(ui, journal, *revision, keys, actions),
     }

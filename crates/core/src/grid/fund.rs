@@ -33,7 +33,7 @@ use crate::db::model::{Fund, FundRow, WITHDRAWAL};
 use crate::error::Result;
 use crate::funds::suspensions::{self, Suspended, Window};
 use crate::funds::{Posting, check as check_posting};
-use crate::money::{round2, shillings};
+use crate::money::{figure, round2};
 use crate::policy;
 
 // ------------------------------------------------------------------ ops
@@ -256,7 +256,7 @@ pub fn cell_refusal(grid: &Grid, row: &MemberRow, month: &str) -> Option<String>
         "{} transactions this month, netting {}, including one no grid operation describes — double-click to open \
          {}'s ledger.",
         cell.rows.len(),
-        shillings(cell.net),
+        figure(cell.net),
         row.name
     ))
 }
@@ -517,7 +517,7 @@ pub fn describe(change: &Change) -> String {
     if entries.is_empty() {
         return "Clears this month.".into();
     }
-    format!("Leaves: {}", entries.iter().map(|e| format!("{} {}", e.op.name, shillings(e.amount))).collect::<Vec<_>>().join("; "))
+    format!("Leaves: {}", entries.iter().map(|e| format!("{} {}", e.op.name, figure(e.amount))).collect::<Vec<_>>().join("; "))
 }
 
 /// What a staged change will leave in its month, as entries.
@@ -850,10 +850,10 @@ pub fn overdraw_reason(before: &[(i64, String, String, f64)], after: &[(i64, Str
     Some(format!(
         "This would leave the withdrawal of {} on {} taken from {} — overdrawn by {}. Include that \
          withdrawal's month, or correct it in the member's ledger.",
-        shillings(found.amount),
+        figure(found.amount),
         found.date,
-        shillings(found.available),
-        shillings(found.short)
+        figure(found.available),
+        figure(found.short)
     ))
 }
 

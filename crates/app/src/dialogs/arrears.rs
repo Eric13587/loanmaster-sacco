@@ -8,7 +8,7 @@
 use eframe::egui::{self, RichText};
 use egui_extras::{Column, TableBuilder};
 use loanmaster_core::arrears::{ArrearsRow, BANDS, summarize};
-use loanmaster_core::money::shillings;
+use loanmaster_core::money::MoneyMode;
 use loanmaster_core::reports::{ARREARS_COLUMNS, arrears_report, arrears_status};
 use loanmaster_core::{Journal, dates};
 
@@ -23,6 +23,7 @@ const AT_RISK_DAYS: i64 = 30;
 #[derive(Default)]
 pub struct Arrears {
     as_of: String,
+    money: MoneyMode,
     rows: Option<Vec<ArrearsRow>>,
     search: String,
     band: Option<&'static str>,
@@ -31,7 +32,7 @@ pub struct Arrears {
     sort: Option<(usize, bool)>,
 }
 
-fn cell(row: &ArrearsRow, column: usize) -> String {
+fn cell(row: &ArrearsRow, column: usize, money: MoneyMode) -> String {
     match column {
         0 => row.name.clone(),
         1 => row.pf_no.clone(),
@@ -40,15 +41,15 @@ fn cell(row: &ArrearsRow, column: usize) -> String {
         4 => row.next_due_date.clone(),
         5 => format!("{}", row.days),
         6 => format!("{}", row.months_missed),
-        7 => shillings(row.installment),
-        8 => shillings(row.overdue_amount),
-        9 => shillings(row.balance),
+        7 => money.format(row.installment),
+        8 => money.format(row.overdue_amount),
+        9 => money.format(row.balance),
         10 => row.band.to_string(),
         _ => arrears_status(row),
     }
 }
 
-fn compare(a: &ArrearsRow, b: &ArrearsRow, column: usize) -> std::cmp::Ordering {
+fn compare(a: &ArrearsRow, b: &ArrearsRow, column: usize, money: MoneyMode) -> std::cmp::Ordering {
     let number = |r: &ArrearsRow| match column {
         5 => Some(r.days as f64),
         6 => Some(r.months_missed as f64),
@@ -59,7 +60,7 @@ fn compare(a: &ArrearsRow, b: &ArrearsRow, column: usize) -> std::cmp::Ordering 
     };
     match (number(a), number(b)) {
         (Some(x), Some(y)) => x.total_cmp(&y),
-        _ => cell(a, column).to_lowercase().cmp(&cell(b, column).to_lowercase()),
+        _ => cell(a, column, money).to_lowercase().cmp(&cell(b, column, money).to_lowercase()),
     }
 }
 
@@ -77,7 +78,7 @@ impl Arrears {
             .cloned()
             .collect();
         if let Some((column, ascending)) = self.sort {
-            rows.sort_by(|a, b| if ascending { compare(a, b, column) } else { compare(b, a, column) });
+            rows.sort_by(|a, b| if ascending { compare(a, b, column, self.money) } else { compare(b, a, column, self.money) });
         }
         rows
     }
@@ -99,8 +100,9 @@ impl Arrears {
         }
     }
 
-    pub fn show(&mut self, ctx: &egui::Context, journal: &Journal, actions: &mut Vec<Action>) -> bool {
-        if self.rows.is_none() {
+    pub fn show(&mut self, ctx: &egui::Context, journal: &Journal, money: MoneyMode, actions: &mut Vec<Action>) -> bool {
+        if self.rows.is_none() || self.money != money {
+            self.money = money;
             self.as_of = dates::today();
             match loanmaster_core::arrears::arrears(journal, Some(&self.as_of)) {
                 Ok(rows) if rows.is_empty() => {
@@ -133,7 +135,7 @@ impl Arrears {
                         "{} loan(s) · {} member(s) · {} overdue",
                         totals.loans,
                         totals.members,
-                        shillings(totals.overdue_amount)
+                        money.format(totals.overdue_amount)
                     ))
                     .strong()
                     .size(15.0),
@@ -142,7 +144,7 @@ impl Arrears {
                     "As at {}. Worst is {} day(s) past due; {} of principal sits behind these loans.",
                     self.as_of,
                     totals.worst_days,
-                    shillings(totals.balance)
+                    money.format(totals.balance)
                 );
                 if totals.suspended > 0 {
                     sub.push_str(&format!(" {} of them are suspended.", totals.suspended));
@@ -227,7 +229,7 @@ impl Arrears {
                                 };
                                 for column in 0..ARREARS_COLUMNS.len() {
                                     row.col(|ui| {
-                                        let text = RichText::new(cell(r, column)).color(colour);
+                                        let text = RichText::new(cell(r, column, money)).color(colour);
                                         if (5..=9).contains(&column) { widgets::right(ui, text) } else { ui.label(text); }
                                     });
                                 }

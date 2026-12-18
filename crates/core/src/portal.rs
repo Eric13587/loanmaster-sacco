@@ -50,7 +50,7 @@ pub fn snapshot(j: &Journal, member_id: i64) -> Result<Value> {
                 }
             }
         }
-        // The printable loan columns round up to whole shillings. Use posted
+        // Printed columns may round up to whole shillings. Use posted
         // amounts for the activity feed so partial payments retain their cents.
         for r in j.ledger().for_member(member_id)? {
             let date = dates::date_part(&r.date);

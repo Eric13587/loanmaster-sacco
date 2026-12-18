@@ -6,7 +6,7 @@
 
 use eframe::egui::{self, RichText};
 use loanmaster_core::db::settings::{self as keys, default_for};
-use loanmaster_core::money::figure;
+use loanmaster_core::money::{MoneyMode, figure, round_places};
 use loanmaster_core::{Journal, dates};
 
 use super::files;
@@ -20,6 +20,7 @@ pub struct SettingsForm {
     fy_month: u32,
     rate: String,
     deduct_same_month: bool,
+    use_cents: bool,
     unlock_month: u32,
     savings_increment: String,
     christmas_increment: String,
@@ -60,8 +61,10 @@ impl SettingsForm {
             org_name: settings.org_name(),
             logo: settings.org_logo_path(),
             fy_month: settings.fy_start_month(),
-            rate: figure(settings.default_interest_rate() * 100.0),
+            // Rates are stored to six places as a fraction, or four as a percentage.
+            rate: round_places(settings.default_interest_rate() * 100.0, 4).to_string(),
             deduct_same_month: settings.deduct_same_month(),
+            use_cents: settings.money_mode() == MoneyMode::Cents,
             unlock_month: settings.christmas_unlock_month(),
             savings_increment: figure(settings.default_savings_increment()),
             christmas_increment: figure(settings.default_christmas_increment()),
@@ -99,8 +102,9 @@ impl SettingsForm {
             (keys::ORG_LOGO_PATH, self.logo.trim().to_string()),
             (keys::FY_START_MONTH, dates::month_name(self.fy_month).to_string()),
             // Kept to the fraction 1.x stored: 15% is 0.15.
-            (keys::DEFAULT_INTEREST_RATE, format!("{}", loanmaster_core::money::round_places(rate / 100.0, 6))),
+            (keys::DEFAULT_INTEREST_RATE, round_places(rate / 100.0, 6).to_string()),
             (keys::DEDUCT_SAME_MONTH, if self.deduct_same_month { "true" } else { "false" }.to_string()),
+            (keys::USE_CENTS, self.use_cents.to_string()),
             (keys::CHRISTMAS_UNLOCK_MONTH, self.unlock_month.to_string()),
             (keys::DEFAULT_SAVINGS_INCREMENT, format!("{savings}")),
             (keys::DEFAULT_CHRISTMAS_INCREMENT, format!("{christmas}")),
@@ -194,7 +198,11 @@ impl SettingsForm {
                     ui.label("");
                     ui.checkbox(&mut self.deduct_same_month, "Allow deduction in the same month as issue");
                     ui.end_row();
+                    ui.label("Money");
+                    ui.checkbox(&mut self.use_cents, "Allow cents (2 decimal places)");
+                    ui.end_row();
                 });
+                ui.label(RichText::new("Applies to new instalments, balances on screen, statements and reports. Existing loan terms and transactions stay unchanged.").small().color(p.muted));
 
                 section(ui, "Funds");
                 egui::Grid::new("settings_funds").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {

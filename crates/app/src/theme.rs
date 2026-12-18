@@ -43,10 +43,10 @@ pub const LIGHT: Palette = Palette {
     border: hex(0xE5E7EB),
     input: hex(0xFFFFFF),
     selected: hex(0xEFF6FF),
-    success: hex(0x059669),
+    success: hex(0x047857),
     danger: hex(0xDC2626),
-    warning: hex(0xD97706),
-    info: hex(0x0284C7),
+    warning: hex(0xB45309),
+    info: hex(0x0369A1),
     purple: hex(0x7C3AED),
     neutral: hex(0x6B7280),
     danger_bg: hex(0xFEF2F2),
@@ -81,10 +81,20 @@ pub fn palette(ctx: &egui::Context) -> &'static Palette {
     if ctx.theme() == Theme::Dark { &DARK } else { &LIGHT }
 }
 
-/// Text that reads on a solid background of `fill`.
+/// Relative luminance uses linear RGB, not the encoded sRGB bytes.
+fn luminance(color: Color32) -> f32 {
+    let rgb = egui::Rgba::from(color);
+    0.2126 * rgb.r() + 0.7152 * rgb.g() + 0.0722 * rgb.b()
+}
+
+fn contrast(a: Color32, b: Color32) -> f32 {
+    let (a, b) = (luminance(a), luminance(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+/// Choose the more legible foreground for a solid button or ledger row.
 pub fn text_on(fill: Color32) -> Color32 {
-    let luminance = 0.299 * fill.r() as f32 + 0.587 * fill.g() as f32 + 0.114 * fill.b() as f32;
-    if luminance > 160.0 { hex(0x1F2937) } else { Color32::WHITE }
+    if contrast(fill, LIGHT.text) > contrast(fill, Color32::WHITE) { LIGHT.text } else { Color32::WHITE }
 }
 
 fn visuals(p: &Palette, dark: bool) -> Visuals {
@@ -139,4 +149,28 @@ pub fn apply(ctx: &egui::Context, dark: bool) {
         });
     }
     ctx.set_theme(if dark { Theme::Dark } else { Theme::Light });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn buttons_and_highlighted_ledger_rows_have_readable_contrast() {
+        for p in [LIGHT, DARK] {
+            for fill in [p.accent, p.success, p.warning, p.danger, p.info, p.purple, p.neutral] {
+                assert!(contrast(text_on(fill), fill) >= 4.5, "button or highlighted entry on {fill:?}");
+            }
+            for text in [p.text, p.muted, p.warning] {
+                assert!(contrast(text, p.warning_bg) >= 4.5, "interest or suspension on {:?}", p.warning_bg);
+            }
+        }
+    }
+
+    #[test]
+    fn accent_text_follows_the_background() {
+        assert_eq!(text_on(LIGHT.accent), Color32::WHITE);
+        assert_eq!(text_on(DARK.accent), LIGHT.text);
+        assert_eq!(text_on(DARK.danger), LIGHT.text);
+    }
 }

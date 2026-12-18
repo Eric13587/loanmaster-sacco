@@ -21,6 +21,7 @@ fn cells(table: &Table, row: usize) -> Vec<String> {
         .map(|v| match v {
             Value::Text(t) => t.clone(),
             Value::Number(n) => n.to_string(),
+            Value::Count(n) => n.to_string(),
             Value::Blank => String::new(),
         })
         .collect()
@@ -133,4 +134,39 @@ fn the_arrears_listing_totals_what_is_overdue() {
     assert_eq!(total[0], Value::text("TOTAL — 1 member(s), 1 loan(s)"));
     assert_eq!(total[8], Value::Number(rows[0].overdue_amount));
     assert!(arrears_report(&[], "2026-04-15").is_err());
+}
+
+#[test]
+fn cents_keep_fund_balances_months_and_totals_without_rounding_up() {
+    let journal = Journal::open_in_memory().unwrap();
+    journal.settings().set(crate::db::settings::USE_CENTS, "true").unwrap();
+    let ann = member(&journal, "Ann");
+    for (date, amount) in [("2026-01-01", 1000.15), ("2026-02-01", 10.10), ("2026-03-01", 20.20)] {
+        funds::deposit(&journal, Fund::Savings, ann, amount, date, "").unwrap();
+    }
+    funds::post(&journal, funds::Posting::new(Fund::Savings, ann, "2026-03-02", "Withdrawal", 5.35, "")).unwrap();
+    let quarter = savings_quarter(&journal, "2026-02-01", None, &mut go()).unwrap();
+    assert_eq!(cells(&quarter, 0), ["Ann", "1000.15", "10.1", "20.2", "0", "30.3", "5.35", "1025.1"]);
+    assert_eq!(quarter.total.unwrap()[7], Value::Number(1025.10));
+    let period = fund_period(&journal, Fund::Savings, "2026-02-01", "2026-03-31", None, &mut go()).unwrap();
+    assert_eq!(period.rows[0][5], Value::Number(30.30));
+    let members = members_list(&journal, &["name", "savings"], &mut go()).unwrap();
+    assert_eq!(members.rows[0][1], Value::Number(1025.10));
+}
+
+#[test]
+fn cents_apply_to_interest_and_arrears_amounts_but_not_day_counts() {
+    let journal = Journal::open_in_memory().unwrap();
+    journal.settings().set(crate::db::settings::USE_CENTS, "true").unwrap();
+    let ann = member(&journal, "Ann");
+    issue(&journal, ann, 1000.20, 2, "2026-01-01", Some(0.10)).unwrap();
+    let rows = crate::arrears::arrears(&journal, Some("2026-02-10")).unwrap();
+    let arrears = arrears_report(&rows, "2026-02-10").unwrap();
+    assert_eq!(arrears.rows[0][5..7], [Value::Count(9), Value::Count(1)]);
+    assert!(arrears.is_numeric(5));
+    assert_eq!(arrears.rows[0][7..10], [Value::Number(550.11), Value::Number(550.11), Value::Number(1000.20)]);
+    assert_eq!(arrears.total.unwrap()[8], Value::Number(550.11));
+    catch_up(&journal, ann, "L-001", Some("2026-02-01")).unwrap();
+    let interest = loan_interest(&journal, "2026-02-01", None, &mut go()).unwrap();
+    assert_eq!(cells(&interest, 0), ["Ann", "500.1", "0", "50.01", "0", "0", "50.01", "50.01"]);
 }

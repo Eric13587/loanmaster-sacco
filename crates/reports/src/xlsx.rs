@@ -1,9 +1,10 @@
 //! Reports and statements as Excel workbooks, formatted as LoanMaster 1.x
-//! formatted them: a shaded header row, whole-shilling numbers, and a bold
+//! formatted them: a shaded header row, numeric amounts, and a bold
 //! shaded totals row.
 
 use std::path::Path;
 
+use loanmaster_core::money::MoneyMode;
 use loanmaster_core::reports::{Table, Value};
 use loanmaster_core::statements::{LoanLine, SavingsLine, Statement, StatementConfig};
 use rust_xlsxwriter::{Color, Format, FormatAlign, FormatBorder, Image, Workbook, Worksheet};
@@ -18,6 +19,13 @@ const HEADER: &str = "#E2E8F0";
 const TOTAL: &str = "#F1F5F9";
 const WHOLE: &str = "#,##0";
 
+fn money_format(mode: MoneyMode) -> &'static str {
+    match mode {
+        MoneyMode::WholeShillings => WHOLE,
+        MoneyMode::Cents => "#,##0.00",
+    }
+}
+
 fn color(hex: &str, fallback: &str) -> Color {
     let parse = |h: &str| u32::from_str_radix(h.trim().trim_start_matches('#'), 16).ok().filter(|_| h.trim().len() == 7);
     Color::RGB(parse(hex).or_else(|| parse(fallback)).unwrap_or(0xFFFFFF))
@@ -31,6 +39,7 @@ fn write_value(sheet: &mut Worksheet, row: u32, column: u16, value: &Value, text
     match value {
         Value::Text(t) => sheet.write_string_with_format(row, column, t, text)?,
         Value::Number(n) => sheet.write_number_with_format(row, column, *n, number)?,
+        Value::Count(n) => sheet.write_number_with_format(row, column, *n as f64, &text.clone().set_num_format(WHOLE))?,
         Value::Blank => sheet.write_blank(row, column, text)?,
     };
     Ok(())
@@ -55,10 +64,11 @@ pub fn report_workbook(table: &Table, branding: &Branding, path: &Path, custom: 
         }
         4
     } else { 0 };
-    let number = Format::new().set_num_format(if custom { "#,##0.00####" } else { WHOLE });
+    let money = money_format(branding.money_mode);
+    let number = Format::new().set_num_format(if custom { "#,##0.00####" } else { money });
     let plain = Format::new();
     let total_text = Format::new().set_bold().set_border(FormatBorder::Thin).set_background_color(color(&branding.total_bg, TOTAL));
-    let total_number = total_text.clone().set_num_format(WHOLE);
+    let total_number = total_text.clone().set_num_format(money);
 
     for (i, title) in table.columns.iter().enumerate() {
         sheet.write_string_with_format(start, col(i), title, &header)?;
@@ -83,6 +93,12 @@ pub fn report_workbook(table: &Table, branding: &Branding, path: &Path, custom: 
     }
     workbook.save(path)?;
     Ok(())
+}
+
+#[test]
+fn workbook_amounts_follow_journal_precision() {
+    assert_eq!(money_format(MoneyMode::default()), "#,##0");
+    assert_eq!(money_format(MoneyMode::Cents), "#,##0.00");
 }
 
 fn loan_value(line: &LoanLine, column: &str) -> Value {
@@ -175,7 +191,7 @@ pub fn write_statement(statement: &Statement, config: &StatementConfig, branding
         .set_font_color(Color::White)
         .set_border(FormatBorder::Thin);
     let cell = Format::new().set_border(FormatBorder::Thin);
-    let money = Format::new().set_border(FormatBorder::Thin).set_num_format(WHOLE);
+    let money = Format::new().set_border(FormatBorder::Thin).set_num_format(money_format(branding.money_mode));
     let period = Format::new().set_italic().set_font_size(10).set_align(FormatAlign::Center);
     let note = Format::new()
         .set_border(FormatBorder::Thin)
@@ -195,7 +211,7 @@ pub fn write_statement(statement: &Statement, config: &StatementConfig, branding
     sheet.merge_range(0, first, 0, last, &branding.org_name, &org)?;
     sheet.merge_range(1, first, 1, last, &format!("{} - {}", config.title, statement.name), &title)?;
     sheet.merge_range(2, first, 2, last - 2, &format!("For the period: {}", statement.period), &period)?;
-    sheet.merge_range(2, last - 1, 2, last, if statement.active { "Active" } else { "Inactive" }, &status)?;
+    sheet.merge_range(2, last - 1, 2, last, if statement.active { "Currently active" } else { "Currently inactive" }, &status)?;
     let mut who: Vec<String> = Vec::new();
     if !statement.pf_no.is_empty() {
         who.push(format!("PF No: {}", statement.pf_no));

@@ -117,7 +117,7 @@ impl Designer {
                         brand.logo = None;
                     }
                     let email = self.email;
-                    let task = Task::spawn(ctx, "Generating document", move |_| {
+                    let task = Task::prepare(ctx, "Generating document", move |_| {
                         let subject = table.title.clone();
                         let result = loanmaster_reports::write_custom_table(&table, &brand, &path);
                         Box::new(move |actions: &mut Vec<Action>| match result {
@@ -129,7 +129,7 @@ impl Designer {
                             Ok(()) => files::saved(actions, "Document", &path),
                         })
                     });
-                    actions.push(Action::Task(Box::new(task)));
+                    actions.push(Action::Task(task));
                 }
             });
         open

@@ -47,6 +47,10 @@ impl Columns {
         self.items = items;
     }
 
+    pub fn has_chosen(&self) -> bool {
+        self.items.iter().any(|(_, _, on)| *on)
+    }
+
     /// The ticked columns' keys, in order.
     pub fn chosen(&self) -> Vec<String> {
         self.items.iter().filter(|(_, _, on)| *on).map(|(k, _, _)| k.clone()).collect()

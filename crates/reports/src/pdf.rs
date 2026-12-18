@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::sync::LazyLock;
 
 use chrono::{Datelike, Local};
-use loanmaster_core::money::shillings;
+use loanmaster_core::money::{MoneyMode, round2, shillings};
 use loanmaster_core::reports::{Table, Value};
 use loanmaster_core::statements::{LoanLine, SavingsLine, Statement, StatementConfig};
 use serde_json::{Value as Json, json};
@@ -119,10 +119,13 @@ fn generated() -> String {
     Local::now().format("%Y-%m-%d %H:%M").to_string()
 }
 
-fn text_of(value: &Value) -> String {
+fn text_of(value: &Value, mode: MoneyMode, custom: bool) -> String {
     match value {
         Value::Text(t) => t.clone(),
-        Value::Number(n) => shillings(*n),
+        Value::Count(n) => shillings(*n as f64),
+        // Custom datasets also contain rates with more than two places.
+        Value::Number(n) if custom && (mode == MoneyMode::WholeShillings || round2(*n) != *n) => n.to_string(),
+        Value::Number(n) => mode.format(*n),
         Value::Blank => String::new(),
     }
 }
@@ -137,10 +140,7 @@ pub fn custom_table(table: &Table, branding: &Branding) -> Result<Vec<u8>> {
 }
 
 fn render_table(table: &Table, branding: &Branding, custom: bool) -> Result<Vec<u8>> {
-    let cell = |v: &Value| match v {
-        Value::Number(n) if custom => n.to_string(),
-        _ => text_of(v),
-    };
+    let cell = |v: &Value| text_of(v, branding.money_mode, custom);
     let numeric: Vec<bool> = (0..table.columns.len()).map(|i| table.is_numeric(i)).collect();
     let rows: Vec<Vec<String>> = table.rows.iter().map(|r| r.iter().map(&cell).collect()).collect();
     let data = json!({
@@ -151,12 +151,12 @@ fn render_table(table: &Table, branding: &Branding, custom: bool) -> Result<Vec<
         "columns": table.columns,
         "numeric": numeric,
         "rows": rows,
-        "total": table.total.as_ref().map(|t| t.iter().map(text_of).collect::<Vec<_>>()),
+        "total": table.total.as_ref().map(|t| t.iter().map(cell).collect::<Vec<_>>()),
     });
     render(TABLE, data, branding)
 }
 
-fn loan_cell(line: &LoanLine, column: &str) -> String {
+fn loan_cell(line: &LoanLine, column: &str, mode: MoneyMode) -> String {
     // A balance carried in has no movement of its own.
     if line.brought_forward && matches!(column, "Debit" | "Interest" | "Credit" | "Notes") {
         return String::new();
@@ -164,25 +164,25 @@ fn loan_cell(line: &LoanLine, column: &str) -> String {
     match column {
         "Date" => line.date.clone(),
         "Type" => line.event_type.clone(),
-        "Debit" => shillings(line.debit),
-        "Interest" => shillings(line.interest),
-        "Credit" => shillings(line.credit),
-        "Balance" => shillings(line.balance),
-        "Gross" => line.gross.map(shillings).unwrap_or_default(),
+        "Debit" => mode.format(line.debit),
+        "Interest" => mode.format(line.interest),
+        "Credit" => mode.format(line.credit),
+        "Balance" => mode.format(line.balance),
+        "Gross" => line.gross.map(|amount| mode.format(amount)).unwrap_or_default(),
         "Notes" => line.notes.clone(),
         _ => String::new(),
     }
 }
 
-fn savings_cell(line: &SavingsLine, column: &str) -> String {
+fn savings_cell(line: &SavingsLine, column: &str, mode: MoneyMode) -> String {
     if line.brought_forward && matches!(column, "Amount" | "Notes") {
         return String::new();
     }
     match column {
         "Date" => line.date.clone(),
         "Type" => line.kind.clone(),
-        "Amount" => shillings(line.amount),
-        "Balance" => shillings(line.balance),
+        "Amount" => mode.format(line.amount),
+        "Balance" => mode.format(line.balance),
         "Notes" => line.notes.clone(),
         _ => String::new(),
     }
@@ -192,6 +192,7 @@ const NUMERIC: [&str; 7] = ["Debit", "Interest", "Credit", "Balance", "Gross", "
 
 /// A member's statement as a PDF.
 pub fn statement(statement: &Statement, config: &StatementConfig, branding: &Branding) -> Result<Vec<u8>> {
+    let mode = branding.money_mode;
     let loans: Vec<Json> = statement
         .loans
         .iter()
@@ -201,7 +202,7 @@ pub fn statement(statement: &Statement, config: &StatementConfig, branding: &Bra
                 .iter()
                 .map(|line| match &line.annotation {
                     Some(note) => json!({"note": note}),
-                    None => json!({"cells": config.columns.iter().map(|c| loan_cell(line, c)).collect::<Vec<_>>(), "bf": line.brought_forward}),
+                    None => json!({"cells": config.columns.iter().map(|c| loan_cell(line, c, mode)).collect::<Vec<_>>(), "bf": line.brought_forward}),
                 })
                 .collect();
             json!({"ref": loan.reference, "rows": rows})
@@ -213,7 +214,7 @@ pub fn statement(statement: &Statement, config: &StatementConfig, branding: &Bra
         .map(|line| match &line.annotation {
             Some(note) => json!({"note": note}),
             None => json!({
-                "cells": config.savings_columns.iter().map(|c| savings_cell(line, c)).collect::<Vec<_>>(),
+                "cells": config.savings_columns.iter().map(|c| savings_cell(line, c, mode)).collect::<Vec<_>>(),
                 "withdrawal": line.is_withdrawal(),
                 "bf": line.brought_forward,
             }),
@@ -237,11 +238,36 @@ pub fn statement(statement: &Statement, config: &StatementConfig, branding: &Bra
         "savings_columns": config.savings_columns,
         "savings_numeric": numeric(&config.savings_columns),
         "savings": savings,
-        "net": shillings(statement.net_outstanding),
-        "gross": shillings(statement.gross_outstanding),
-        "savings_balance": shillings(statement.savings_balance),
+        "net": mode.format(statement.net_outstanding),
+        "gross": mode.format(statement.gross_outstanding),
+        "savings_balance": mode.format(statement.savings_balance),
         "footer": config.footer,
         "generated": Local::now().format("%Y-%m-%d at %H:%M").to_string(),
     });
     render(STATEMENT, data, branding)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cents_are_grouped_on_the_page_without_changing_counts_or_rates() {
+        let mode = MoneyMode::Cents;
+        assert_eq!(text_of(&Value::Number(1250.5), mode, false), "1,250.50");
+        assert_eq!(text_of(&Value::Count(90), mode, false), "90");
+        assert_eq!(text_of(&Value::Number(0.125), mode, true), "0.125");
+        assert_eq!(text_of(&Value::Number(12.5), mode, true), "12.50");
+        let withdrawal = SavingsLine {
+            date: "2026-02-01".into(),
+            kind: "Withdrawal".into(),
+            amount: -12.50,
+            balance: 1000.00,
+            notes: String::new(),
+            brought_forward: false,
+            annotation: None,
+        };
+        assert_eq!(savings_cell(&withdrawal, "Amount", mode), "-12.50");
+        assert_eq!(savings_cell(&withdrawal, "Balance", mode), "1,000.00");
+    }
 }

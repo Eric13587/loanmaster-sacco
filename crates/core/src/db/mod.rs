@@ -34,7 +34,7 @@ use std::cell::Cell;
 use std::path::{Path, PathBuf};
 
 use log::{info, warn};
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior};
 
 use crate::error::{Error, OLDEST_SCHEMA_VERSION, Result, SCHEMA_VERSION};
 
@@ -102,46 +102,72 @@ pub struct Journal {
 }
 
 impl Journal {
-    /// Open a journal, creating it if the file is new or empty.
-    pub fn open(path: impl AsRef<Path>, options: OpenOptions) -> Result<Journal> {
-        let path = path.as_ref().to_path_buf();
-        let pre_existing = path.exists() && std::fs::metadata(&path)?.len() > 0;
-        let conn = Connection::open_with_flags(
-            &path,
-            OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE
-                | OpenFlags::SQLITE_OPEN_URI | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-        )?;
-        let mut journal = Journal {
+    fn at_path(conn: Connection, path: &Path) -> Journal {
+        Journal {
             conn,
-            path: Some(path.clone()),
+            path: Some(path.to_owned()),
             report: OpenReport::default(),
             savepoint_depth: Cell::new(0),
             clock: Cell::new(None),
-        };
-        journal.report.integrity_ok = true;
+        }
+    }
+
+    /// Open a journal, creating it if the file is new or empty.
+    pub fn open(path: impl AsRef<Path>, options: OpenOptions) -> Result<Journal> {
+        let path = path.as_ref();
+        let pre_existing = path.exists() && std::fs::metadata(path)?.len() > 0;
+        let conn = Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE
+                | OpenFlags::SQLITE_OPEN_URI | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        Self::at_path(conn, path).prepare_writer(pre_existing, options)
+    }
+
+    fn prepare_writer(mut self, pre_existing: bool, options: OpenOptions) -> Result<Journal> {
+        self.report.integrity_ok = true;
         if pre_existing {
-            if !journal.looks_like_sqlite() {
+            if !self.looks_like_sqlite() {
                 return Err(Error::NotAJournal);
             }
             if options.backup_on_open {
-                journal.report.backup = journal.backup_on_open(BACKUP_KEEP_COUNT);
+                self.report.backup = self.backup_on_open(BACKUP_KEEP_COUNT);
             }
-            journal.report.integrity_ok = journal.quick_check();
+            self.report.integrity_ok = self.quick_check();
         }
-        journal.configure()?;
-        journal.ensure_schema()?;
-        journal.enforce_foreign_keys()?;
+        self.configure()?;
+        self.ensure_schema()?;
+        self.enforce_foreign_keys()?;
+        Ok(self)
+    }
+
+    /// Reserve the new name atomically, including when two operators choose it
+    /// at once. Never open an existing file under the guise of creating one.
+    pub fn create_for_operator(path: &Path, user: &str) -> Result<Journal> {
+        let _reservation = std::fs::File::create_new(path).map_err(|error| {
+            if error.kind() == std::io::ErrorKind::AlreadyExists {
+                Error::invalid(format!("{} already exists. Choose a new name or use Open Existing Journal.", path.display()))
+            } else {
+                Error::Io(error)
+            }
+        })?;
+        let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        let journal = Self::at_path(conn, path).prepare_writer(false, OpenOptions::default())?;
+        crate::office::session(&journal, user)?;
         Ok(journal)
     }
 
-    /// Open a reviewer session even when the file share grants only read access.
+    /// Open an existing journal. Reviewers only need read access to the share.
     pub fn open_for_operator(path: &Path, user: &str) -> Result<Journal> {
-        if path.exists() {
+        if !path.try_exists()? {
+            return Err(Error::invalid(format!(
+                "Could not find the journal at {}. Check the drive or use Open Existing Journal to locate it.",
+                path.display()
+            )));
+        }
+        {
             let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-            let mut reader = Journal {
-                conn, path: Some(path.to_owned()), report: OpenReport::default(),
-                savepoint_depth: Cell::new(0), clock: Cell::new(None),
-            };
+            let mut reader = Self::at_path(conn, path);
             if reader.schema_version()? == SCHEMA_VERSION && crate::office::role(&reader,user)? == "reviewer" {
                 reader.report.integrity_ok = reader.quick_check();
                 reader.enforce_foreign_keys()?;
@@ -151,8 +177,18 @@ impl Journal {
                 return Ok(reader);
             }
         }
-        let journal = Journal::open(path,OpenOptions {backup_on_open:true})?;
-        crate::office::session(&journal,user)?;
+        // The file can disappear after the read-only probe. Omit SQLITE_OPEN_CREATE
+        // and check the actual writer connection before any backup or migration.
+        let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        let journal = Self::at_path(conn, path);
+        if journal.table_count()? == 0 {
+            return Err(Error::invalid(format!(
+                "{} is empty. Check that you selected the correct journal or restore a backup.",
+                path.display()
+            )));
+        }
+        let journal = journal.prepare_writer(true, OpenOptions { backup_on_open: true })?;
+        crate::office::session(&journal, user)?;
         Ok(journal)
     }
 
@@ -462,19 +498,12 @@ impl Journal {
         if self.in_transaction() {
             return work();
         }
-        self.conn.execute_batch("BEGIN IMMEDIATE")?;
-        match work() {
-            Ok(value) => {
-                self.conn.execute_batch("COMMIT")?;
-                Ok(value)
-            }
-            Err(e) => {
-                if let Err(rollback) = self.conn.execute_batch("ROLLBACK") {
-                    log::error!("Rollback failed after {e}: {rollback}");
-                }
-                Err(e)
-            }
-        }
+        // SQLite can keep the transaction open after COMMIT fails. The guard
+        // rolls it back on either error, so a later operation starts afresh.
+        let transaction = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
+        let value = work()?;
+        transaction.commit()?;
+        Ok(value)
     }
 
     /// Run `work` so that a failure undoes only what it did. Must be called
@@ -634,6 +663,44 @@ mod tests {
     }
 
     #[test]
+    fn opening_a_missing_or_empty_journal_never_creates_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("missing.db");
+        assert!(Journal::open_for_operator(&path, "ann").is_err());
+        assert!(!path.exists());
+
+        std::fs::File::create_new(&path).unwrap();
+        assert!(Journal::open_for_operator(&path, "ann").is_err());
+        assert!(Journal::create_for_operator(&path, "ann").is_err());
+        assert_eq!(std::fs::metadata(&path).unwrap().len(), 0);
+
+        // An existing SQLite header with no application tables is empty too.
+        Connection::open(&path).unwrap().execute_batch("VACUUM").unwrap();
+        let before = std::fs::read(&path).unwrap();
+        assert!(!before.is_empty());
+        assert!(Journal::open_for_operator(&path, "ann").is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        assert!(!dir.path().join("backups").exists());
+    }
+
+    #[test]
+    fn explicit_creation_refuses_an_existing_journal_and_reopening_backs_it_up() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("j.db");
+        let journal = Journal::create_for_operator(&path, "ann").unwrap();
+        assert!(journal.report().created);
+        assert!(journal.report().backup.is_none());
+        journal.conn().execute("INSERT INTO individuals (name) VALUES ('Ann')", []).unwrap();
+        journal.close();
+
+        assert!(Journal::create_for_operator(&path, "bob").is_err());
+        let journal = Journal::open_for_operator(&path, "bob").unwrap();
+        assert!(!journal.report().created);
+        assert!(journal.report().backup.as_ref().unwrap().is_file());
+        assert_eq!(journal.members().all().unwrap()[0].name, "Ann");
+    }
+
+    #[test]
     fn an_older_journal_is_refused_not_altered() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("old.db");
@@ -706,6 +773,33 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM individuals", [], |r| r.get(0))
             .unwrap();
         assert_eq!(count, 0);
+    }
+
+    #[test]
+    fn a_failed_commit_rolls_back_and_releases_the_connection() {
+        let journal = Journal::open_in_memory().unwrap();
+        let conn = journal.conn();
+        conn.execute_batch(
+            "CREATE TABLE deferred_check (
+                member INTEGER REFERENCES individuals(id) DEFERRABLE INITIALLY DEFERRED
+             )",
+        ).unwrap();
+        let outcome = journal.transaction(|| {
+            conn.execute("INSERT INTO individuals (name) VALUES ('Rolled back')", [])?;
+            // This insert succeeds. The deferred constraint fails only at COMMIT.
+            conn.execute("INSERT INTO deferred_check VALUES (999)", []).unwrap();
+            Ok(())
+        });
+        assert!(matches!(outcome, Err(Error::Db(_))));
+        assert!(!journal.in_transaction());
+        assert!(journal.members().all().unwrap().is_empty());
+
+        journal.transaction(|| {
+            conn.execute("INSERT INTO individuals (name) VALUES ('Kept')", [])?;
+            Ok(())
+        }).unwrap();
+        assert!(!journal.in_transaction());
+        assert_eq!(journal.members().all().unwrap()[0].name, "Kept");
     }
 
     #[test]

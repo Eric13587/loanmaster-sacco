@@ -4,9 +4,9 @@
 use chrono::{Datelike, NaiveDate};
 use eframe::egui::{self, RichText};
 use loanmaster_core::db::model::{Fund, LedgerRow, Suspension, event};
-use loanmaster_core::loans::service::{self, principal_for_deduction, terms_for};
+use loanmaster_core::loans::service::{self, principal_for_deduction_mode, terms_for_mode};
 use loanmaster_core::loans::{edits, suspensions};
-use loanmaster_core::money::{figure, shillings};
+use loanmaster_core::money::{MoneyMode, figure};
 use loanmaster_core::{Journal, dates, funds};
 
 use super::confirm::Confirm;
@@ -38,7 +38,7 @@ impl PrincipalCalculator {
         PrincipalCalculator { deduction: String::new(), months: String::new(), rate: format!("{}", default_rate * 100.0) }
     }
 
-    pub fn show(&mut self, ctx: &egui::Context, actions: &mut Vec<Action>) -> bool {
+    pub fn show(&mut self, ctx: &egui::Context, money: MoneyMode, actions: &mut Vec<Action>) -> bool {
         let p = theme::palette(ctx);
         let mut open = true;
         let response = modal("principal_calculator").show(ctx, |ui| {
@@ -60,15 +60,15 @@ impl PrincipalCalculator {
             let months = self.months.trim().parse::<i64>().ok();
             let rate = self.rate.replace(',', "").trim().parse::<f64>().ok().map(|r| r / 100.0);
             let found = match (amount(&self.deduction), months, rate) {
-                (Some(d), Some(m), Some(r)) => principal_for_deduction(d, m, r).map(|p| (p, m, r)),
+                (Some(d), Some(m), Some(r)) => principal_for_deduction_mode(d, m, r, money).map(|p| (p, m, r)),
                 _ => None,
             };
             ui.add_space(8.0);
             match found {
                 Some((principal, months, rate)) => {
-                    let terms = terms_for(principal, months, rate);
-                    ui.label(RichText::new(format!("Principal: {}", shillings(principal))).size(18.0).strong().color(p.accent));
-                    ui.label(RichText::new(format!("Instalment {} a month over {months} months.", shillings(terms.installment))).color(p.muted));
+                    let terms = terms_for_mode(principal, months, rate, money);
+                    ui.label(RichText::new(format!("Principal: {}", money.format(principal))).size(18.0).strong().color(p.accent));
+                    ui.label(RichText::new(format!("Instalment {} a month over {months} months.", money.format(terms.installment))).color(p.muted));
                 }
                 None => {
                     ui.label(RichText::new("Enter the deduction, the months and the rate.").color(p.muted));
@@ -126,12 +126,12 @@ impl CatchUp {
         CatchUp { target: Target::Benevolent { member }, month: chrono::Local::now().date_naive() }
     }
 
-    pub fn show(&mut self, ctx: &egui::Context, actions: &mut Vec<Action>) -> bool {
+    pub fn show(&mut self, ctx: &egui::Context, money: MoneyMode, actions: &mut Vec<Action>) -> bool {
         let p = theme::palette(ctx);
         let mut open = true;
         let what = match &self.target {
             Target::Loan { reference, .. } => format!("deductions on {reference}"),
-            Target::Fund { fund, monthly, .. } => format!("{} deposits of {}", fund.label().to_lowercase(), shillings(*monthly)),
+            Target::Fund { fund, monthly, .. } => format!("{} deposits of {}", fund.label().to_lowercase(), money.format(*monthly)),
             Target::Benevolent { .. } => "benevolent contributions".into(),
         };
         let response = modal("catch_up").show(ctx, |ui| {
@@ -174,7 +174,7 @@ impl CatchUp {
                                 outcome(actions, "The fund could not be caught up", result, |done| {
                                     let mut text = match done.added {
                                         0 => "Already up to date.".to_string(),
-                                        n => format!("{n} deposit(s) of {} added.", shillings(monthly)),
+                                        n => format!("{n} deposit(s) of {} added.", money.format(monthly)),
                                     };
                                     if done.suspended > 0 {
                                         text.push_str(&format!(" {} suspended month(s) were passed over.", done.suspended));
@@ -277,7 +277,7 @@ impl TopUp {
                         }
                         let instalment = ws.journal.loans().by_ref(member, &reference).ok().flatten().map(|l| l.installment).unwrap_or(0.0);
                         outcome(actions, "The loan could not be topped up", result, |()| {
-                            format!("{reference} topped up by {}; the instalment is now {}.", shillings(value), shillings(instalment))
+                            format!("{reference} topped up by {}; the instalment is now {}.", ws.money.format(value), ws.money.format(instalment))
                         });
                     }));
                     open = false;

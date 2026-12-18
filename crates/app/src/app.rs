@@ -20,9 +20,13 @@ use crate::dialogs::restore::Restore;
 use crate::dialogs::settings::SettingsForm;
 use crate::dialogs::statements::Statements;
 use crate::screens::{self, startup};
-use crate::task::Task;
+use crate::task::PendingTask;
 use crate::theme;
-use crate::workspace::{Screen, Workspace};
+use crate::workspace::{JournalIntent, Screen, Workspace};
+
+// Keep both workflows available to restore independently in a later release.
+const SHOW_MEMBER_PORTAL: bool = false;
+const SHOW_PAYROLL: bool = false;
 
 /// Kept between runs: the journals opened lately and the last theme.
 #[derive(Debug, Default, Clone, serde::Serialize, serde::Deserialize)]
@@ -97,6 +101,7 @@ pub type Job = Box<dyn FnOnce(&mut Workspace, &mut Vec<Action>)>;
 /// Everything that changes what the window shows or what the journal holds.
 pub enum Action {
     OpenJournal(PathBuf),
+    CreateJournal(PathBuf),
     CloseJournal,
     ShowDashboard,
     OpenMember(i64),
@@ -109,7 +114,7 @@ pub enum Action {
     Changed,
     Run(Job),
     /// Long work to watch: shown with its progress until it ends.
-    Task(Box<Task>),
+    Task(PendingTask),
     Undo,
     Redo,
     Quit,
@@ -131,8 +136,7 @@ pub struct LoanMasterApp {
     pub notices: Vec<Notice>,
     actions: Vec<Action>,
     shown_dark: Option<bool>,
-    /// Closing the journal or the window, held while the user decides about
-    /// the Ledger Grid's unsaved changes.
+    /// Navigation held while the user decides about unsaved grid changes.
     leaving: Option<Action>,
 }
 
@@ -216,11 +220,11 @@ impl LoanMasterApp {
                 }
                 if ui.button("Document builder…").clicked() { actions.push(Action::dialog(crate::dialogs::designer::Designer::new(journal))); }
                 if ui.button("Statements…").on_hover_text("Generate member statements as PDF or Excel").clicked() {
-                    actions.push(Action::dialog(Statements::new(journal)));
+                    actions.push(Statements::open(journal, None));
                 }
             });
             ui.menu_button("Operations", |ui| {
-                if ui.button("Payroll and month-end close…").clicked() {
+                if SHOW_PAYROLL && ui.button("Payroll and month-end close…").clicked() {
                     match crate::dialogs::payroll::Payroll::new(&ws.journal) {
                         Ok(d)=>actions.push(Action::dialog(d)),
                         Err(e)=>actions.push(Action::Notice(Notice::from_error("Payroll",&e)))
@@ -231,7 +235,7 @@ impl LoanMasterApp {
                 }
             });
             ui.menu_button("Tools", |ui| {
-                if ui.button("Member portal…").on_hover_text("Review registrations and publish approved statements").clicked() {
+                if SHOW_MEMBER_PORTAL && ui.button("Member portal…").on_hover_text("Review registrations and publish approved statements").clicked() {
                     match crate::dialogs::portal::Portal::new() {
                         Ok(portal) => actions.push(Action::dialog(Box::new(portal))),
                         Err(e) => actions.push(Action::Notice(Notice::from_error("Member portal", &e))),
@@ -274,11 +278,8 @@ impl LoanMasterApp {
                     actions.push(Action::Notice(Notice::info("Last verified backup",if last.is_empty() {"No secondary backup recorded.".into()} else {last})));
                 }
                 if ui.button("Restore From Backup…").clicked() {
-                    match ws.unsaved() {
-                        Some(detail) => actions.push(Action::Notice(Notice::info(
-                            "Restore From Backup",
-                            format!("The Ledger Grid has unsaved changes ({detail}). Save or discard them before restoring."),
-                        ))),
+                    match Restore::blocked(ws) {
+                        Some(notice) => actions.push(Action::Notice(notice)),
                         None => actions.push(Action::dialog(Restore::default())),
                     }
                 }
@@ -349,10 +350,15 @@ impl LoanMasterApp {
         }
     }
 
-    /// Ask before closing over the Ledger Grid's unsaved changes.
+    /// Ask before leaving the Ledger Grid with unsaved changes.
     fn confirm_leaving(&mut self, ctx: &egui::Context) {
         let Some(action) = &self.leaving else { return };
-        let what = if matches!(action, Action::CloseJournal) { "close the journal" } else { "quit" };
+        let what = match action {
+            Action::ShowDashboard => "return to the dashboard",
+            Action::OpenMember(_) => "open a member's ledger",
+            Action::CloseJournal => "close the journal",
+            _ => "quit",
+        };
         let detail = self.workspace.as_ref().and_then(|ws| ws.unsaved()).unwrap_or_default();
         let p = theme::palette(ctx);
         let (mut save, mut discard, mut cancel) = (false, false, false);
@@ -395,8 +401,8 @@ impl LoanMasterApp {
         }
     }
 
-    fn open_journal(&mut self, ctx: &egui::Context, path: PathBuf) {
-        match Workspace::open(&path) {
+    fn open_journal(&mut self, ctx: &egui::Context, path: PathBuf, intent: JournalIntent) {
+        match Workspace::open(&path, intent) {
             Ok((workspace, warnings)) => {
                 self.remembered.remember(&path);
                 self.remembered.dark = workspace.dark;
@@ -405,8 +411,14 @@ impl LoanMasterApp {
                 self.notices.extend(warnings);
             }
             Err(error) => {
-                self.remembered.recent.retain(|p| p != &path || path.exists());
-                self.notices.push(Notice::from_error("The journal could not be opened", &error));
+                let title = match intent {
+                    JournalIntent::Open => {
+                        self.remembered.recent.retain(|p| p != &path || path.exists());
+                        "The journal could not be opened"
+                    }
+                    JournalIntent::Create => "The journal could not be created",
+                };
+                self.notices.push(Notice::from_error(title, &error));
             }
         }
     }
@@ -422,8 +434,15 @@ impl LoanMasterApp {
 
     fn apply(&mut self, ctx: &egui::Context, action: Action) {
         match action {
-            Action::OpenJournal(path) => self.open_journal(ctx, path),
-            Action::CloseJournal if self.workspace.as_ref().is_some_and(|ws| ws.unsaved().is_some()) => self.leaving = Some(Action::CloseJournal),
+            Action::OpenJournal(path) => self.open_journal(ctx, path, JournalIntent::Open),
+            Action::CreateJournal(path) => self.open_journal(ctx, path, JournalIntent::Create),
+            // A dialog (for example, Loans in Arrears) can navigate away
+            // from the grid just as the grid's own buttons can.
+            Action::ShowDashboard | Action::OpenMember(_) | Action::CloseJournal | Action::Quit
+                if self.workspace.as_ref().is_some_and(|ws| ws.unsaved().is_some()) =>
+            {
+                self.leaving = Some(action);
+            }
             Action::CloseJournal => {
                 if let Some(ws) = self.workspace.take() {
                     ws.journal.close();
@@ -449,11 +468,10 @@ impl LoanMasterApp {
                         }
                     }
                     Action::Run(job) => job(ws, &mut follow),
-                    Action::Task(task) if ws.task.is_some() => {
-                        drop(task);
-                        follow.push(Action::Status("Another task is still running; try again when it ends.".into()));
+                    Action::Task(_) if ws.task.is_some() => {
+                        follow.push(Action::Status("Another task is still running. Try again when it ends.".into()));
                     }
-                    Action::Task(task) => ws.task = Some(*task),
+                    Action::Task(start) => ws.task = Some(start()),
                     Action::Undo => ws.undo(&mut follow),
                     Action::Redo => ws.redo(&mut follow),
                     _ => {}
@@ -524,5 +542,33 @@ impl eframe::App for LoanMasterApp {
             ws.journal.close();
         }
         log::info!("LoanMaster closed");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::task::Task;
+
+    #[test]
+    fn a_rejected_export_never_starts_its_worker() {
+        let ctx = egui::Context::default();
+        let journal = loanmaster_core::Journal::open_in_memory().unwrap();
+        let mut app = LoanMasterApp::with_workspace(Workspace::in_memory(journal));
+        let (sender, started) = std::sync::mpsc::channel();
+        for name in ["first", "second"] {
+            let worker = sender.clone();
+            app.actions.push(Action::Task(Task::prepare(&ctx, name, move |_| {
+                worker.send(name).unwrap();
+                Box::new(|_| {})
+            })));
+        }
+        drop(sender);
+        app.process(&ctx);
+        assert!(app.workspace.as_ref().unwrap().status.as_deref().unwrap().contains("still running"));
+        drop(app);
+        // Each job owns a sender until it runs or is discarded. Waiting for
+        // disconnection also catches a rejected worker that starts late.
+        assert_eq!(started.into_iter().collect::<Vec<_>>(), ["first"]);
     }
 }

@@ -7,7 +7,7 @@ use eframe::egui::{self, RichText};
 use egui_extras::{Column, TableBuilder};
 use loanmaster_core::db::model::{Fund, FundRow, SavingsSuspension};
 use loanmaster_core::funds::suspensions::{self, Window};
-use loanmaster_core::money::shillings;
+use loanmaster_core::money::MoneyMode;
 use loanmaster_core::{dates, funds};
 
 use super::{MemberData, MemberScreen, slot};
@@ -50,7 +50,7 @@ pub fn show(screen: &mut MemberScreen, ui: &mut egui::Ui, fund: Fund, data: &Mem
         ui.set_width(ui.available_width());
         ui.horizontal(|ui| {
             ui.label(RichText::new(title(fund)).size(17.0).strong());
-            ui.label(RichText::new(format!("Balance {}", shillings(data.balances[i]))).size(17.0).color(p.accent));
+            ui.label(RichText::new(format!("Balance {}", data.money.format(data.balances[i]))).size(17.0).color(p.accent));
             if let Some(span) = now {
                 widgets::badge(ui, &badge_text(&suspensions::window(span)), p.warning);
             }
@@ -67,7 +67,7 @@ pub fn show(screen: &mut MemberScreen, ui: &mut egui::Ui, fund: Fund, data: &Mem
                 let text = match &data.enrolment {
                     Some(e) if e.active && e.monthly_amount > 0.0 => format!(
                         "Enrolled: {} a month from {}; next contribution due {}.",
-                        shillings(e.monthly_amount),
+                        data.money.format(e.monthly_amount),
                         e.start_date.as_deref().unwrap_or("—"),
                         e.next_due_date.as_deref().unwrap_or("—")
                     ),
@@ -165,7 +165,7 @@ pub fn show(screen: &mut MemberScreen, ui: &mut egui::Ui, fund: Fund, data: &Mem
             if ui.add_enabled(last.is_some(), egui::Button::new("Delete Last…")).clicked()
                 && let Some(row) = last
             {
-                actions.push(Action::dialog(delete_row(fund, row, true)));
+                actions.push(Action::dialog(delete_row(fund, row, true, data.money)));
             }
             if ui.add_enabled(!rows.is_empty(), egui::Button::new(RichText::new("Delete All…").color(p.danger))).clicked() {
                 actions.push(Action::dialog(delete_all(fund, member, &data.member.name, rows.len())));
@@ -216,10 +216,10 @@ pub fn show(screen: &mut MemberScreen, ui: &mut egui::Ui, fund: Fund, data: &Mem
                         ui.label(RichText::new(&row.transaction_type).color(if out { p.danger } else { p.text }));
                     });
                     table_row.col(|ui| {
-                        let text = if out { format!("−{}", shillings(row.amount)) } else { shillings(row.amount) };
+                        let text = if out { format!("−{}", data.money.format(row.amount)) } else { data.money.format(row.amount) };
                         widgets::right(ui, RichText::new(text).color(if out { p.danger } else { p.text }));
                     });
-                    table_row.col(|ui| widgets::right(ui, shillings(row.balance)));
+                    table_row.col(|ui| widgets::right(ui, data.money.format(row.balance)));
                     table_row.col(|ui| {
                         // Worded as the member's statement words it; as written on hover.
                         let shown = loanmaster_core::notes::fund_note(&row.transaction_type, &row.notes);
@@ -237,7 +237,7 @@ pub fn show(screen: &mut MemberScreen, ui: &mut egui::Ui, fund: Fund, data: &Mem
                             actions.push(Action::dialog(fund_dialogs::EditRow::new(fund, row)));
                         }
                         if ui.button("Delete…").clicked() {
-                            actions.push(Action::dialog(delete_row(fund, row, false)));
+                            actions.push(Action::dialog(delete_row(fund, row, false, data.money)));
                         }
                     });
                 });
@@ -358,12 +358,12 @@ fn quick(fund: Fund, member: i64, monthly: f64, rows: &[FundRow], paused: Vec<Wi
             }
         };
         outcome(actions, "The deposit could not be made", result, |month| {
-            format!("Deposited {} for {}.", shillings(monthly), month.format("%B %Y"))
+            format!("Deposited {} for {}.", ws.money.format(monthly), month.format("%B %Y"))
         });
     })
 }
 
-fn delete_row(fund: Fund, row: &FundRow, last: bool) -> Confirm {
+fn delete_row(fund: Fund, row: &FundRow, last: bool, money: MoneyMode) -> Confirm {
     let row_id = row.id;
     Confirm::new(
         if last { "Delete Last Entry" } else { "Delete Entry" },
@@ -372,7 +372,7 @@ fn delete_row(fund: Fund, row: &FundRow, last: bool) -> Confirm {
             fund.label().to_lowercase(),
             dates::date_part(&row.date),
             row.transaction_type,
-            shillings(row.amount)
+            money.format(row.amount)
         ),
         "Delete",
         move |ws, actions| {

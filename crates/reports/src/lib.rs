@@ -8,6 +8,7 @@
 use std::path::Path;
 
 use loanmaster_core::Journal;
+use loanmaster_core::money::MoneyMode;
 use loanmaster_core::reports::Table;
 use loanmaster_core::statements::{Statement, StatementConfig};
 
@@ -55,11 +56,12 @@ impl Logo {
     }
 }
 
-/// The society's identity on every document, and the workbook colours.
+/// Document settings captured before a background export starts.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Branding {
     pub org_name: String,
     pub logo: Option<Logo>,
+    pub money_mode: MoneyMode,
     /// Workbook header and total row backgrounds (`#RRGGBB`).
     pub header_bg: String,
     pub total_bg: String,
@@ -79,13 +81,19 @@ impl Branding {
                 Logo::bundled()
             })
         };
-        Branding { org_name: settings.org_name(), logo: Some(logo), header_bg: settings.excel_header_bg(), total_bg: settings.excel_total_bg() }
+        Branding {
+            org_name: settings.org_name(),
+            logo: Some(logo),
+            money_mode: settings.money_mode(),
+            header_bg: settings.excel_header_bg(),
+            total_bg: settings.excel_total_bg(),
+        }
     }
 }
 
 impl Default for Branding {
     fn default() -> Self {
-        Branding { org_name: String::new(), logo: None, header_bg: "#E2E8F0".into(), total_bg: "#F1F5F9".into() }
+        Branding { org_name: String::new(), logo: None, money_mode: MoneyMode::default(), header_bg: "#E2E8F0".into(), total_bg: "#F1F5F9".into() }
     }
 }
 
@@ -112,7 +120,7 @@ impl Format {
 pub fn write_table(table: &Table, branding: &Branding, path: &Path) -> Result<()> {
     match Format::of(path) {
         Format::Xlsx => xlsx::write_table(table, branding, path),
-        Format::Csv => csv::write_table(table, path),
+        Format::Csv => std::fs::write(path, csv::render_with_mode(table, branding.money_mode)).map_err(Error::from),
         Format::Pdf => std::fs::write(path, pdf::table(table, branding)?).map_err(Error::from),
     }
 }

@@ -5,7 +5,7 @@ use chrono::{Datelike, NaiveDate};
 use eframe::egui::{self, RichText};
 use loanmaster_core::db::model::{Enrolment, Fund, FundRow};
 use loanmaster_core::funds::suspensions::{self, Window};
-use loanmaster_core::money::{figure, shillings};
+use loanmaster_core::money::{MoneyMode, figure};
 use loanmaster_core::{Journal, dates, funds};
 
 use super::footer;
@@ -58,7 +58,7 @@ impl Movement {
         Movement { kind, fund, member, amount, date, notes: String::new(), balance, unlock_month, override_lock: false, paused: Vec::new() }
     }
 
-    pub fn show(&mut self, ctx: &egui::Context, actions: &mut Vec<Action>) -> bool {
+    pub fn show(&mut self, ctx: &egui::Context, money: MoneyMode, actions: &mut Vec<Action>) -> bool {
         let p = theme::palette(ctx);
         let mut open = true;
         let title = match self.kind {
@@ -70,7 +70,7 @@ impl Movement {
             ui.set_width(420.0);
             ui.heading(&title);
             if self.kind != Kind::Deposit {
-                ui.label(RichText::new(format!("Balance {}", shillings(self.balance))).color(p.muted));
+                ui.label(RichText::new(format!("Balance {}", money.format(self.balance))).color(p.muted));
             }
             ui.add_space(6.0);
             egui::Grid::new("movement").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
@@ -87,7 +87,7 @@ impl Movement {
             let value = amount(&self.amount);
             let mut problem = None;
             if self.kind == Kind::Withdraw && value.is_some_and(|v| v > self.balance + 0.005) {
-                problem = Some(format!("That is more than the balance of {}.", shillings(self.balance)));
+                problem = Some(format!("That is more than the balance of {}.", money.format(self.balance)));
             }
             if self.kind == Kind::Deposit
                 && let Some(window) = suspensions::covering(&dates::format(self.date), &self.paused)
@@ -134,7 +134,7 @@ impl Movement {
                             ws.last_date = date;
                         }
                         outcome(actions, "Nothing was recorded", result, |balance| {
-                            format!("{} {}. The balance is now {}.", label, shillings(value), shillings(balance))
+                            format!("{} {}. The balance is now {}.", label, ws.money.format(value), ws.money.format(balance))
                         });
                     }));
                     open = false;
@@ -251,7 +251,7 @@ impl Enrol {
                     actions.push(Action::run(move |ws, actions| {
                         let result = funds::enrol(&ws.journal, member, value, &start);
                         outcome(actions, "The enrolment could not be saved", result, |()| {
-                            format!("Enrolled at {} a month from {start}.", shillings(value))
+                            format!("Enrolled at {} a month from {start}.", ws.money.format(value))
                         });
                     }));
                     open = false;

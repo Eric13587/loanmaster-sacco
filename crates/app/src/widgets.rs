@@ -1,7 +1,7 @@
 //! Small pieces every screen uses.
 
 use eframe::egui::{self, Color32, CornerRadius, RichText, Stroke, Ui};
-use loanmaster_core::money::shillings;
+use loanmaster_core::money::MoneyMode;
 
 use crate::theme::{self, Palette};
 
@@ -98,7 +98,8 @@ pub fn stat_tile(ui: &mut Ui, p: &Palette, value: &str, caption: &str, value_col
         .inner_margin(egui::Margin::symmetric(16, 12));
     let inner = frame.show(ui, |ui| {
         ui.vertical(|ui| {
-            ui.set_min_width(150.0);
+            // Leave space for all five dashboard tiles on a narrow window.
+            ui.set_min_width(if ui.ctx().content_rect().width() < 1040.0 { 130.0 } else { 150.0 });
             ui.spacing_mut().item_spacing.y = 2.0;
             ui.label(RichText::new(value).size(22.0).strong().color(value_colour));
             let caption = if clickable { format!("{caption}  ›") } else { caption.to_string() };
@@ -135,9 +136,9 @@ pub fn amount(text: &str) -> Option<f64> {
     number(text).filter(|v| *v > 0.0)
 }
 
-/// Money for a table cell: whole shillings, a dash for nothing.
-pub fn money_or_dash(value: f64) -> String {
-    if value.abs() < 0.005 { "—".into() } else { shillings(value) }
+/// Money for a table cell, with a dash for zero.
+pub fn money_or_dash(money: MoneyMode, value: f64) -> String {
+    if value.abs() < 0.005 { "—".into() } else { money.format(value) }
 }
 
 /// A right-aligned label in a table cell.

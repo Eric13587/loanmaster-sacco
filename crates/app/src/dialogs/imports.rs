@@ -14,7 +14,7 @@ use loanmaster_core::db::model::{Fund, ImportRun};
 use loanmaster_core::imports::excel::{self, Field, Mapping, Plan, SheetKind};
 use loanmaster_core::imports::names::Verdict;
 use loanmaster_core::imports::{self, Conflict, Decision, Options, Preview, Source, SourceMember};
-use loanmaster_core::money::shillings;
+use loanmaster_core::money::MoneyMode;
 use loanmaster_core::{Journal, dates};
 
 use super::files;
@@ -455,7 +455,7 @@ impl ExcelImport {
                 }
                 let mut parts = vec![format!("{} member(s) updated", out.updated), format!("{} created", out.created), format!("{} skipped", out.skipped)];
                 if plan.kind == SheetKind::Contribution {
-                    parts.push(format!("{} deposit(s) for {} member(s), {} in all", out.deposits, out.members_credited, shillings(out.total)));
+                    parts.push(format!("{} deposit(s) for {} member(s), {} in all", out.deposits, out.members_credited, ws.money.format(out.total)));
                 }
                 if !out.left.is_empty() {
                     let who = out.left.iter().map(|(name, paid)| format!("{name} ({})", paid.describe().unwrap_or_default())).collect::<Vec<_>>().join("; ");
@@ -471,7 +471,7 @@ impl ExcelImport {
         true
     }
 
-    pub fn show(&mut self, ctx: &egui::Context, journal: &Journal, actions: &mut Vec<Action>) -> bool {
+    pub fn show(&mut self, ctx: &egui::Context, journal: &Journal, money: MoneyMode, actions: &mut Vec<Action>) -> bool {
         let p = theme::palette(ctx);
         let mut open = true;
         let mut close = false;
@@ -581,7 +581,7 @@ impl ExcelImport {
                                     });
                                 });
                                 if contribution {
-                                    row.col(|ui| widgets::right(ui, shillings(entry.months.iter().map(|(_, a)| a).sum())));
+                                    row.col(|ui| widgets::right(ui, money.format(entry.months.iter().map(|(_, a)| a).sum())));
                                 }
                             });
                         });

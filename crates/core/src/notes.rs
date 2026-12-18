@@ -12,7 +12,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 
 use crate::db::model::{WITHDRAWAL, event};
-use crate::money::shillings;
+use crate::money::MoneyMode;
 
 /// How an entry was made, in brackets after its note.
 const MARKERS: [&str; 4] = ["(Auto)", "(Catch-up)", "(grid entry)", "(Excel import)"];
@@ -43,20 +43,28 @@ fn months(n: &str) -> String {
     if n.trim() == "1" { "1 month".into() } else { format!("{} months", n.trim()) }
 }
 
-fn money(text: &str) -> String {
-    text.replace(',', "").parse::<f64>().map(shillings).unwrap_or_else(|_| text.to_string())
+fn money(text: &str, mode: MoneyMode) -> String {
+    text.replace(',', "").parse::<f64>().map(|value| mode.format(value)).unwrap_or_else(|_| text.to_string())
 }
 
 /// How a loan's issue is noted: "Principal 100,000; interest 15,000 over 20
 /// months".
 pub fn issued(principal: f64, interest: f64, term: i64) -> String {
-    format!("Principal {}; interest {} over {}", shillings(principal), shillings(interest), months(&term.to_string()))
+    issued_mode(principal, interest, term, MoneyMode::WholeShillings)
+}
+
+pub(crate) fn issued_mode(principal: f64, interest: f64, term: i64, mode: MoneyMode) -> String {
+    format!("Principal {}; interest {} over {}", mode.format(principal), mode.format(interest), months(&term.to_string()))
 }
 
 /// How a top-up is noted: "Top-up 37,000; added interest 5,550; new term 18
 /// months".
 pub fn topped_up(amount: f64, interest: f64, term: i64) -> String {
-    format!("Top-up {}; added interest {}; new term {}", shillings(amount), shillings(interest), months(&term.to_string()))
+    topped_up_mode(amount, interest, term, MoneyMode::WholeShillings)
+}
+
+pub(crate) fn topped_up_mode(amount: f64, interest: f64, term: i64, mode: MoneyMode) -> String {
+    format!("Top-up {}; added interest {}; new term {}", mode.format(amount), mode.format(interest), months(&term.to_string()))
 }
 
 /// A loan entry's kind as the member sees it: the society earns interest,
@@ -71,6 +79,11 @@ pub fn loan_entry(event_type: &str) -> &str {
 
 /// A loan entry's note as the member sees it.
 pub fn loan_note(note: &str) -> String {
+    loan_note_mode(note, MoneyMode::WholeShillings)
+}
+
+/// Format the figures in legacy engine notes without editing stored text.
+pub fn loan_note_mode(note: &str, mode: MoneyMode) -> String {
     let lower = note.trim().to_lowercase();
     if lower.starts_with("monthly interest") {
         return "Monthly interest".into();
@@ -85,14 +98,14 @@ pub fn loan_note(note: &str) -> String {
         return "Loan settled in full".into();
     }
     if let Some(c) = ISSUED.captures(note.trim()) {
-        let mut text = format!("Principal {}; interest {}", money(&c[1]), money(&c[2]));
+        let mut text = format!("Principal {}; interest {}", money(&c[1], mode), money(&c[2], mode));
         if let Some(term) = c.get(3) {
             text.push_str(&format!(" over {}", months(term.as_str())));
         }
         return text;
     }
     if let Some(c) = TOPPED_UP.captures(note.trim()) {
-        let mut text = format!("Top-up {}; added interest {}", money(&c[1]), money(&c[2]));
+        let mut text = format!("Top-up {}; added interest {}", money(&c[1], mode), money(&c[2], mode));
         if let Some(term) = c.get(3) {
             text.push_str(&format!("; new term {}", months(term.as_str())));
         }
@@ -154,6 +167,16 @@ mod tests {
         assert_eq!(loan_entry(event::INTEREST), "Interest Charged");
         assert_eq!(issued(20000.0, 3000.0, 1), "Principal 20,000; interest 3,000 over 1 month");
         assert_eq!(loan_entry(event::REPAYMENT), event::REPAYMENT);
+    }
+
+    #[test]
+    fn cents_are_visible_on_new_and_imported_loan_notes() {
+        let mode = MoneyMode::Cents;
+        let expected = "Principal 1,000.01; interest 150.00 over 3 months";
+        assert_eq!(issued_mode(1000.01, 150.0, 3, mode), expected);
+        assert_eq!(loan_note_mode("Principal: 1000.01, Total Interest: 150.0, Duration: 3m", mode), expected);
+        assert_eq!(topped_up_mode(300.25, 45.04, 2, mode), "Top-up 300.25; added interest 45.04; new term 2 months");
+        assert_eq!(loan_note_mode("Received 123.4 yesterday", mode), "Received 123.4 yesterday");
     }
 
     #[test]

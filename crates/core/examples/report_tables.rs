@@ -11,6 +11,7 @@ fn dump(table: &Table) -> Json {
     let cell = |v: &Value| match v {
         Value::Text(t) => json!(t),
         Value::Number(n) => json!(n),
+        Value::Count(n) => json!(n),
         Value::Blank => json!(""),
     };
     let mut rows: Vec<Vec<Json>> = table.rows.iter().map(|r| r.iter().map(cell).collect()).collect();

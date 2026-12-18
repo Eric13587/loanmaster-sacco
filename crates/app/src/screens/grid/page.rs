@@ -11,7 +11,7 @@ use chrono::{Datelike, NaiveDate};
 use eframe::egui::{self, Color32, Key, RichText};
 use egui_extras::{Column, TableBuilder};
 use loanmaster_core::grid::DeletePlan;
-use loanmaster_core::money::{shillings, total};
+use loanmaster_core::money::{MoneyMode, total};
 use loanmaster_core::reports::{Table, Value};
 use loanmaster_core::{Journal, dates};
 
@@ -69,6 +69,7 @@ struct Loaded {
 
 pub struct Page<S: Sheet> {
     pub sheet: S,
+    money: MoneyMode,
     from: NaiveDate,
     to: NaiveDate,
     search: String,
@@ -107,6 +108,7 @@ impl<S: Sheet> Page<S> {
         let to = dates::add_months(today, if sheet.is_loans() { 1 } else { 0 });
         Page {
             sheet,
+            money: MoneyMode::default(),
             from: dates::add_months(today, -11),
             to,
             search: String::new(),
@@ -168,6 +170,7 @@ impl<S: Sheet> Page<S> {
         if current {
             return;
         }
+        self.money = journal.settings().money_mode();
         match self.sheet.load(journal, &months, flags.0, flags.1, flags.2) {
             Ok(grid) => {
                 let rows: Vec<&S::Row> = self.sheet.rows(&grid).iter().collect();
@@ -217,17 +220,17 @@ impl<S: Sheet> Page<S> {
         self.sheet
             .rows(grid)
             .iter()
-            .filter(|r| needle.is_empty() || self.sheet.row_label(r).to_lowercase().contains(&needle) || self.sheet.lead_values(r).join(" ").to_lowercase().contains(&needle))
+            .filter(|r| needle.is_empty() || self.sheet.row_label(r).to_lowercase().contains(&needle) || self.sheet.lead_values(r, self.money).join(" ").to_lowercase().contains(&needle))
             .collect()
     }
 
     /// What a cell holds in the journal, as the grid writes it.
     fn saved_text(&self, row: &S::Row, month: &str) -> String {
-        self.sheet.display_text(row, month).unwrap_or_else(|| if self.sheet.has_rows(row, month) { shillings(self.sheet.net(row, month)) } else { "—".into() })
+        self.sheet.display_text(row, month).unwrap_or_else(|| if self.sheet.has_rows(row, month) { self.money.format(self.sheet.net(row, month)) } else { "—".into() })
     }
 
     fn staged_text(&self, change: &S::Change) -> String {
-        self.sheet.staged_text(change).unwrap_or_else(|| if self.sheet.is_delete(change) { "—".into() } else { shillings(self.sheet.effect(change)) })
+        self.sheet.staged_text(change).unwrap_or_else(|| if self.sheet.is_delete(change) { "—".into() } else { self.money.format(self.sheet.effect(change)) })
     }
 
     /// Each month column wide enough for its widest cell, so a month holding
@@ -474,7 +477,7 @@ impl<S: Sheet> Page<S> {
             .map(|row| {
                 let mut cells: Vec<Value> = self
                     .sheet
-                    .lead_values(row)
+                    .lead_values(row, self.money)
                     .into_iter()
                     .enumerate()
                     .map(|(i, text)| match self.sheet.lead_number(row, i) {
@@ -654,12 +657,12 @@ impl<S: Sheet> Page<S> {
                     let others: Vec<&S::Change> = self.staged.values().collect();
                     (format!("{} — unsaved: {}", entries(self.sheet.staged_edit_text(change)), self.sheet.describe(Some(row), change, &others)), p.warning)
                 } else if let Some(reason) = self.sheet.refusal(grid, row, month) {
-                    let what = self.sheet.rows_tooltip(row, month).map(|t| format!("{} — ", t.replace('\n', " · "))).unwrap_or_default();
+                    let what = self.sheet.rows_tooltip(row, month, self.money).map(|t| format!("{} — ", t.replace('\n', " · "))).unwrap_or_default();
                     (format!("{what}{reason}"), p.muted)
                 } else if let Some(note) = self.sheet.cell_note(row, month) {
                     (note, p.danger)
                 } else {
-                    let rows = self.sheet.rows_tooltip(row, month).map(|t| format!(" — {}", t.replace('\n', " · "))).unwrap_or_default();
+                    let rows = self.sheet.rows_tooltip(row, month, self.money).map(|t| format!(" — {}", t.replace('\n', " · "))).unwrap_or_default();
                     (format!("{}{rows}", entries(self.sheet.edit_text(row, month))), p.text)
                 };
                 ui.add(egui::Label::new(RichText::new(&shown).color(colour)).truncate()).on_hover_text(&shown);
@@ -718,7 +721,7 @@ impl<S: Sheet> Page<S> {
                 rows.len(),
                 self.sheet.per_row(),
                 months.len(),
-                shillings(moved)
+                self.money.format(moved)
             ),
             Tone::Muted,
         )
@@ -791,7 +794,7 @@ impl<S: Sheet> Page<S> {
                         let row = rows[index];
                         let key = self.sheet.key(row);
                         let note = self.sheet.row_note(row, &self.blocked);
-                        let values = self.sheet.lead_values(row);
+                        let values = self.sheet.lead_values(row, self.money);
                         for (i, value) in values.iter().enumerate() {
                             table_row.col(|ui| {
                                 let mut text = RichText::new(value);
@@ -820,8 +823,8 @@ impl<S: Sheet> Page<S> {
                             table_row.col(|ui| self.cell(ui, &grid, row, key, month, p, &mut clicks, actions));
                         }
                         let period = total(months.iter().map(|m| self.effective(row, m)));
-                        table_row.col(|ui| widgets::right(ui, RichText::new(widgets::money_or_dash(period)).color(p.muted)));
-                        table_row.col(|ui| widgets::right(ui, RichText::new(shillings(self.sheet.closing(row))).color(p.muted)));
+                        table_row.col(|ui| widgets::right(ui, RichText::new(widgets::money_or_dash(self.money, period)).color(p.muted)));
+                        table_row.col(|ui| widgets::right(ui, RichText::new(self.money.format(self.sheet.closing(row))).color(p.muted)));
                     });
                 });
         });
@@ -839,24 +842,24 @@ impl<S: Sheet> Page<S> {
                 if i == 0 {
                     ui.label(RichText::new("TOTAL").strong());
                 } else if *numeric {
-                    widgets::right(ui, RichText::new(shillings(total(rows.iter().filter_map(|r| self.sheet.lead_number(r, i))))).strong());
+                    widgets::right(ui, RichText::new(self.money.format(total(rows.iter().filter_map(|r| self.sheet.lead_number(r, i))))).strong());
                 }
             });
         }
         for month in months {
             table_row.col(|ui| {
                 widgets::fill_cell(ui, p.background);
-                widgets::right(ui, RichText::new(shillings(total(rows.iter().map(|r| self.effective(r, month))))).strong());
+                widgets::right(ui, RichText::new(self.money.format(total(rows.iter().map(|r| self.effective(r, month))))).strong());
             });
         }
         table_row.col(|ui| {
             widgets::fill_cell(ui, p.background);
             let period = total(rows.iter().map(|r| total(months.iter().map(|m| self.effective(r, m)))));
-            widgets::right(ui, RichText::new(shillings(period)).strong());
+            widgets::right(ui, RichText::new(self.money.format(period)).strong());
         });
         table_row.col(|ui| {
             widgets::fill_cell(ui, p.background);
-            widgets::right(ui, RichText::new(shillings(total(rows.iter().map(|r| self.sheet.closing(r))))).strong());
+            widgets::right(ui, RichText::new(self.money.format(total(rows.iter().map(|r| self.sheet.closing(r))))).strong());
         });
     }
 
@@ -916,7 +919,7 @@ impl<S: Sheet> Page<S> {
         } else if let Some(note) = &note {
             (None, p.danger, Some(note.clone()))
         } else {
-            (None, p.text, self.sheet.rows_tooltip(row, month))
+            (None, p.text, self.sheet.rows_tooltip(row, month, self.money))
         };
         let selected = self.selection.contains(&id) || self.columns.contains(month);
         if selected {
@@ -1196,7 +1199,7 @@ impl<S: Sheet> Page<S> {
                         if !plan.tallies.is_empty() {
                             ui.label(RichText::new(format!("Deletes, across {} {}(s):", plan.rows_affected(), self.sheet.per_row())).strong());
                             for (name, (count, amount)) in &plan.tallies {
-                                ui.label(format!("• {count} {name} — {}", shillings(*amount)));
+                                ui.label(format!("• {count} {name} — {}", self.money.format(*amount)));
                             }
                         }
                         if !plan.consequences.is_empty() {

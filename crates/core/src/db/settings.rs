@@ -6,12 +6,14 @@
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::error::Result;
+use crate::money::MoneyMode;
 
 pub const ORG_NAME: &str = "org_name";
 pub const ORG_LOGO_PATH: &str = "org_logo_path";
 pub const APP_THEME: &str = "app_theme";
 pub const FY_START_MONTH: &str = "fy_start_month";
 pub const DEDUCT_SAME_MONTH: &str = "deduct_same_month";
+pub const USE_CENTS: &str = "use_cents";
 pub const CHRISTMAS_UNLOCK_MONTH: &str = "christmas_unlock_month";
 pub const DEFAULT_SAVINGS_INCREMENT: &str = "default_savings_increment";
 pub const DEFAULT_CHRISTMAS_INCREMENT: &str = "default_christmas_increment";
@@ -19,13 +21,12 @@ pub const DEFAULT_INTEREST_RATE: &str = "default_interest_rate";
 pub const EXCEL_HEADER_BG: &str = "excel_header_bg";
 pub const EXCEL_TOTAL_BG: &str = "excel_total_bg";
 
-/// What applies when a journal has never had a key written. A journal created
-/// by either version has every key, so these matter only for odd ones.
+/// Values for unwritten settings, including keys introduced after a journal was created.
 pub fn default_for(key: &str) -> &'static str {
     match key {
         APP_THEME => "Light",
         FY_START_MONTH => "November",
-        DEDUCT_SAME_MONTH => "false",
+        DEDUCT_SAME_MONTH | USE_CENTS => "false",
         CHRISTMAS_UNLOCK_MONTH => "12",
         DEFAULT_SAVINGS_INCREMENT => "2500",
         DEFAULT_CHRISTMAS_INCREMENT => "0",
@@ -103,6 +104,10 @@ impl Settings<'_> {
         self.boolean(DEDUCT_SAME_MONTH)
     }
 
+    pub fn money_mode(&self) -> MoneyMode {
+        if self.boolean(USE_CENTS) { MoneyMode::Cents } else { MoneyMode::WholeShillings }
+    }
+
     /// The month (1–12) in which Christmas withdrawals are permitted.
     pub fn christmas_unlock_month(&self) -> u32 {
         let month = self.number(CHRISTMAS_UNLOCK_MONTH) as u32;
@@ -130,5 +135,28 @@ impl Settings<'_> {
     pub fn excel_total_bg(&self) -> String {
         let value = self.text(EXCEL_TOTAL_BG);
         if value.is_empty() { default_for(EXCEL_TOTAL_BG).into() } else { value }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Journal;
+
+    #[test]
+    fn cents_are_opt_in_and_stay_with_the_journal() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("precision.db");
+        let journal = Journal::open(&path, Default::default()).unwrap();
+        assert_eq!(journal.settings().money_mode(), MoneyMode::WholeShillings);
+        journal.transaction(|| journal.settings().set(USE_CENTS, "true")).unwrap();
+        journal.close();
+
+        let journal = Journal::open(&path, Default::default()).unwrap();
+        assert_eq!(journal.settings().money_mode(), MoneyMode::Cents);
+        let other = Journal::open_in_memory().unwrap();
+        assert_eq!(other.settings().money_mode(), MoneyMode::WholeShillings);
+        assert_eq!(journal.settings().money_mode().format(1234.5), "1,234.50");
+        assert_eq!(other.settings().money_mode().report(1234.01), 1235.0);
     }
 }

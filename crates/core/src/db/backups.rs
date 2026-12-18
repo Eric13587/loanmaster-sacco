@@ -269,7 +269,7 @@ mod office_backup_tests {
     fn secondary_copy_is_verified_and_a_reviewer_can_open_it_read_only() {
         let dir = tempfile::tempdir().unwrap();
         let source = dir.path().join("main.db");
-        let j = Journal::open_for_operator(&source,"admin").unwrap();
+        let j = Journal::create_for_operator(&source,"admin").unwrap();
         crate::office::set_role(&j,"admin","admin","administrator").unwrap();
         j.conn().execute("INSERT INTO individuals(name) VALUES('Example')",[]).unwrap();
         let backup = j.secondary_backup(dir.path()).unwrap();

@@ -32,7 +32,7 @@ fn quarter_label(start: NaiveDate) -> String {
 /// Write `table` to `path` off the window's thread, then open it.
 fn write_in_background(ctx: &egui::Context, journal: &Journal, table: Table, path: std::path::PathBuf, what: &'static str, actions: &mut Vec<Action>) {
     let branding = Branding::of(journal);
-    let task = Task::spawn(ctx, format!("Saving {}", what.to_lowercase()), move |reporter| {
+    let task = Task::prepare(ctx, format!("Saving {}", what.to_lowercase()), move |reporter| {
         reporter.step(0, 1, &format!("Writing {}…", path.display()));
         let written = loanmaster_reports::write_table(&table, &branding, &path);
         Box::new(move |actions: &mut Vec<Action>| match written {
@@ -40,7 +40,7 @@ fn write_in_background(ctx: &egui::Context, journal: &Journal, table: Table, pat
             Err(e) => actions.push(Action::Notice(Notice::warning(format!("{what} could not be saved"), e.to_string()))),
         })
     });
-    actions.push(Action::Task(Box::new(task)));
+    actions.push(Action::Task(task));
 }
 
 /// What the journal gave, or a notice saying why it could not. Reports are

@@ -347,7 +347,7 @@ pub fn apply(journal: &Journal, plan: &Plan) -> Result<Outcome> {
                     out.warnings.push(format!(
                         "{name}: {} recorded for {}, although their savings are suspended {} — imported; end or \
                          remove the suspension if it no longer applies.",
-                        crate::money::shillings(*amount),
+                        crate::money::figure(*amount),
                         crate::dates::month_label(&crate::dates::month_key(date)),
                         crate::funds::suspensions::describe(window)
                     ));

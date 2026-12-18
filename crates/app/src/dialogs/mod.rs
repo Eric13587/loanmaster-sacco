@@ -3,6 +3,7 @@
 
 use eframe::egui;
 use loanmaster_core::Journal;
+use loanmaster_core::money::MoneyMode;
 
 use crate::app::Action;
 
@@ -73,14 +74,14 @@ dialogs! {
 
 impl Dialog {
     /// Draw the dialog. `false` once it has closed.
-    pub fn show(&mut self, ctx: &egui::Context, journal: &Journal, actions: &mut Vec<Action>) -> bool {
+    pub fn show(&mut self, ctx: &egui::Context, journal: &Journal, money: MoneyMode, actions: &mut Vec<Action>) -> bool {
         match self {
             Dialog::Confirm(d) => d.show(ctx, actions),
             Dialog::Member(d) => d.show(ctx, journal, actions),
             Dialog::Leave(d) => d.show(ctx, journal, actions),
-            Dialog::Arrears(d) => d.show(ctx, journal, actions),
-            Dialog::Principal(d) => d.show(ctx, actions),
-            Dialog::CatchUp(d) => d.show(ctx, actions),
+            Dialog::Arrears(d) => d.show(ctx, journal, money, actions),
+            Dialog::Principal(d) => d.show(ctx, money, actions),
+            Dialog::CatchUp(d) => d.show(ctx, money, actions),
             Dialog::TopUp(d) => d.show(ctx, actions),
             Dialog::Suspend(d) => d.show(ctx, journal, actions),
             Dialog::Suspensions(d) => d.show(ctx, journal, actions),
@@ -88,7 +89,7 @@ impl Dialog {
             Dialog::EntryDate(d) => d.show(ctx, actions),
             Dialog::EntryAmount(d) => d.show(ctx, journal, actions),
             Dialog::EntryNotes(d) => d.show(ctx, actions),
-            Dialog::Movement(d) => d.show(ctx, actions),
+            Dialog::Movement(d) => d.show(ctx, money, actions),
             Dialog::EditRow(d) => d.show(ctx, actions),
             Dialog::Enrol(d) => d.show(ctx, actions),
             Dialog::SuspendSavings(d) => d.show(ctx, journal, actions),
@@ -103,7 +104,7 @@ impl Dialog {
             Dialog::Activity(d) => d.show(ctx, journal, actions),
             Dialog::Restore(d) => d.show(ctx, journal, actions),
             Dialog::JournalImport(d) => d.show(ctx, journal, actions),
-            Dialog::ExcelImport(d) => d.show(ctx, journal, actions),
+            Dialog::ExcelImport(d) => d.show(ctx, journal, money, actions),
             Dialog::ImportHistory(d) => d.show(ctx, journal, actions),
         }
     }

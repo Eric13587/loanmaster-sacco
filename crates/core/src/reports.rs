@@ -3,7 +3,7 @@
 //! A report here is a [`Table`] of rows and columns; the `reports` crate
 //! writes it as a workbook, a CSV file or a PDF. Members are listed in the
 //! order they were added, as LoanMaster 1.x listed them, which is usually
-//! payroll order. Money is rounded up to whole shillings, as 1.x rounded it.
+//! payroll order. Money follows the journal's report precision.
 
 use chrono::{Datelike, NaiveDate};
 
@@ -12,13 +12,15 @@ use crate::arrears::{ArrearsRow, summarize};
 use crate::dates;
 use crate::db::model::{Fund, LedgerRow, Member, WITHDRAWAL, event};
 use crate::error::{Error, Result};
-use crate::money::{ceil, total};
+use crate::money::{MoneyMode, round2, total};
 
 /// One cell of a report.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Value {
     Text(String),
     Number(f64),
+    /// A quantity such as days overdue, independent of money precision.
+    Count(i64),
     Blank,
 }
 
@@ -30,6 +32,7 @@ impl Value {
     pub fn number(&self) -> Option<f64> {
         match self {
             Value::Number(n) => Some(*n),
+            Value::Count(n) => Some(*n as f64),
             _ => None,
         }
     }
@@ -50,10 +53,10 @@ pub struct Table {
 }
 
 impl Table {
-    /// Whether a column holds money (right-aligned, thousands separated).
+    /// Whether a column holds amounts or counts (right-aligned).
     pub fn is_numeric(&self, column: usize) -> bool {
-        self.rows.iter().any(|r| matches!(r.get(column), Some(Value::Number(_))))
-            && self.rows.iter().all(|r| matches!(r.get(column), Some(Value::Number(_)) | Some(Value::Blank) | None))
+        self.rows.iter().any(|r| matches!(r.get(column), Some(Value::Number(_) | Value::Count(_))))
+            && self.rows.iter().all(|r| !matches!(r.get(column), Some(Value::Text(_))))
     }
 }
 
@@ -96,7 +99,7 @@ fn totals(columns: &[String], rows: &[Vec<Value>]) -> Option<Vec<Value>> {
                     return Value::text("TOTAL");
                 }
                 let numbers: Vec<f64> = rows.iter().filter_map(|r| r[i].number()).collect();
-                if numbers.is_empty() { Value::Blank } else { Value::Number(total(numbers)) }
+                if numbers.is_empty() { Value::Blank } else { Value::Number(round2(total(numbers))) }
             })
             .collect(),
     )
@@ -237,6 +240,7 @@ fn principal_at(row: &LedgerRow, has_charges: bool) -> f64 {
 /// and the interest of each month.
 pub fn loan_interest(journal: &Journal, start: &str, columns: Option<&[String]>, mut progress: Progress<'_>) -> Result<Table> {
     let start_date = check_quarter_start(journal, start)?;
+    let mode = journal.settings().money_mode();
     let q = Quarter::new(start_date);
     let fy = dates::format(fy_start(journal, start_date));
     let bf_label = format!("B/F at {}", start_date.format("%b %Y"));
@@ -275,17 +279,17 @@ pub fn loan_interest(journal: &Journal, start: &str, columns: Option<&[String]>,
             if balance == 0.0 && bf == 0.0 && months.iter().all(|m| *m == 0.0) {
                 continue;
             }
-            let (bf, months) = (ceil(bf), months.map(ceil));
-            let sub_total = total(months);
+            let (bf, months) = (mode.report(bf), months.map(|m| mode.report(m)));
+            let sub_total = round2(total(months));
             rows.push(vec![
                 ("Name".into(), Value::text(&member.name)),
-                ("Loan Amount".into(), Value::Number(ceil(balance))),
+                ("Loan Amount".into(), Value::Number(mode.report(balance))),
                 (bf_label.clone(), Value::Number(bf)),
                 (q.labels[0].clone(), Value::Number(months[0])),
                 (q.labels[1].clone(), Value::Number(months[1])),
                 (q.labels[2].clone(), Value::Number(months[2])),
                 ("Sub Total".into(), Value::Number(sub_total)),
-                ("Grand Total".into(), Value::Number(bf + sub_total)),
+                ("Grand Total".into(), Value::Number(round2(bf + sub_total))),
             ]);
         }
     }
@@ -337,6 +341,7 @@ pub fn savings_quarter_columns(start: NaiveDate) -> Vec<String> {
 /// deposits, and what was withdrawn in the quarter.
 pub fn savings_quarter(journal: &Journal, start: &str, columns: Option<&[String]>, mut progress: Progress<'_>) -> Result<Table> {
     let start_date = check_quarter_start(journal, start)?;
+    let mode = journal.settings().money_mode();
     let q = Quarter::new(start_date);
     let default = savings_quarter_columns(start_date);
     let bf_label = default[1].clone();
@@ -367,8 +372,8 @@ pub fn savings_quarter(journal: &Journal, start: &str, columns: Option<&[String]
         if bf == 0.0 && months.iter().all(|m| *m == 0.0) && cash_out == 0.0 {
             continue;
         }
-        let (bf, months, cash_out) = (ceil(bf), months.map(ceil), ceil(cash_out));
-        let sub_total = total(months);
+        let (bf, months, cash_out) = (mode.report(bf), months.map(|m| mode.report(m)), mode.report(cash_out));
+        let sub_total = round2(total(months));
         rows.push(vec![
             ("Name".into(), Value::text(&member.name)),
             (bf_label.clone(), Value::Number(bf)),
@@ -377,7 +382,7 @@ pub fn savings_quarter(journal: &Journal, start: &str, columns: Option<&[String]
             (q.labels[2].clone(), Value::Number(months[2])),
             ("Sub Total".into(), Value::Number(sub_total)),
             ("Cash Out".into(), Value::Number(cash_out)),
-            ("Grand Total".into(), Value::Number(bf + sub_total - cash_out)),
+            ("Grand Total".into(), Value::Number(round2(bf + sub_total - cash_out))),
         ]);
     }
     let (columns, rows) = project(&default, columns, rows);
@@ -433,6 +438,7 @@ pub fn fund_period(
         return Err(Error::invalid("End date is before start date."));
     }
     let months = months_between(start_date, end_date);
+    let mode = journal.settings().money_mode();
     let default = fund_period_columns(start_date, end_date);
     let paid_in = credits(fund);
     let start_text = dates::format(start_date);
@@ -462,7 +468,7 @@ pub fn fund_period(
         ];
         let mut sum = 0.0;
         for (label, from, to) in &months {
-            let paid = ceil(total(
+            let paid = mode.report(total(
                 history
                     .iter()
                     .filter(|r| r.date.as_str() >= from.as_str() && r.date.as_str() < to.as_str() && paid_in.contains(&r.transaction_type.as_str()))
@@ -471,7 +477,7 @@ pub fn fund_period(
             sum += paid;
             row.push((label.clone(), Value::Number(paid)));
         }
-        row.push(("Total".into(), Value::Number(sum)));
+        row.push(("Total".into(), Value::Number(round2(sum))));
         rows.push(row);
     }
     let (columns, rows) = project(&default, columns, rows);
@@ -506,8 +512,9 @@ pub const MEMBER_COLUMNS: [(&str, &str); 14] = [
     ("created_at", "Created"),
 ];
 
-fn member_value(journal: &Journal, key: &str, member: &Member) -> Result<Value> {
+fn member_value(journal: &Journal, key: &str, member: &Member, mode: MoneyMode) -> Result<Value> {
     let text = |s: &str| Value::text(s);
+    let amount = |n| Value::Number(mode.report(n));
     Ok(match key {
         "name" => text(&member.name),
         "pf_no" => text(&member.pf_no),
@@ -518,11 +525,11 @@ fn member_value(journal: &Journal, key: &str, member: &Member) -> Result<Value> 
         "created_at" => text(&member.created_at),
         "employment_status" => text(if member.employment_status.is_empty() { "Active" } else { &member.employment_status }),
         "is_retired" => text(if member.is_retired { "Yes" } else { "No" }),
-        "default_deduction" => Value::Number(ceil(member.default_deduction)),
-        "savings" => Value::Number(ceil(journal.funds().balance(Fund::Savings, member.id)?)),
-        "christmas" => Value::Number(ceil(journal.funds().balance(Fund::Christmas, member.id)?)),
-        "benevolent" => Value::Number(ceil(journal.funds().balance(Fund::Benevolent, member.id)?)),
-        "loan_balance" => Value::Number(ceil(total(journal.loans().active_for_member(member.id)?.iter().map(|l| l.balance)))),
+        "default_deduction" => amount(member.default_deduction),
+        "savings" => amount(journal.funds().balance(Fund::Savings, member.id)?),
+        "christmas" => amount(journal.funds().balance(Fund::Christmas, member.id)?),
+        "benevolent" => amount(journal.funds().balance(Fund::Benevolent, member.id)?),
+        "loan_balance" => amount(total(journal.loans().active_for_member(member.id)?.iter().map(|l| l.balance))),
         _ => Value::Blank,
     })
 }
@@ -530,6 +537,7 @@ fn member_value(journal: &Journal, key: &str, member: &Member) -> Result<Value> 
 /// A directory of members with the chosen columns (keys from
 /// [`MEMBER_COLUMNS`], in the order given), by name.
 pub fn members_list(journal: &Journal, keys: &[&str], mut progress: Progress<'_>) -> Result<Table> {
+    let mode = journal.settings().money_mode();
     let mut keys: Vec<&str> = keys.iter().copied().filter(|k| MEMBER_COLUMNS.iter().any(|(c, _)| c == k)).collect();
     if keys.is_empty() {
         keys.push("name");
@@ -540,7 +548,7 @@ pub fn members_list(journal: &Journal, keys: &[&str], mut progress: Progress<'_>
     let mut rows = Vec::new();
     for (i, member) in members.iter().enumerate() {
         step(&mut progress, i + 1, members.len(), member)?;
-        rows.push(keys.iter().map(|k| member_value(journal, k, member)).collect::<Result<Vec<_>>>()?);
+        rows.push(keys.iter().map(|k| member_value(journal, k, member, mode)).collect::<Result<Vec<_>>>()?);
     }
     if let Some(at) = columns.iter().position(|c| c == "Name") {
         rows.sort_by(|a, b| match (&a[at], &b[at]) {
@@ -600,8 +608,8 @@ pub fn arrears_report(rows: &[ArrearsRow], as_of: &str) -> Result<Table> {
                 Value::text(&r.phone),
                 Value::text(&r.reference),
                 Value::text(&r.next_due_date),
-                Value::Number(r.days as f64),
-                Value::Number(r.months_missed as f64),
+                Value::Count(r.days),
+                Value::Count(r.months_missed),
                 Value::Number(r.installment),
                 Value::Number(r.overdue_amount),
                 Value::Number(r.balance),

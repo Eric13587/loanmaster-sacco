@@ -55,6 +55,28 @@ fn the_gross_figure_uses_the_loans_own_rate() {
 }
 
 #[test]
+fn cents_keep_loan_movements_and_carried_balances_at_posted_precision() {
+    let journal = Journal::open_in_memory().unwrap();
+    journal.settings().set(crate::db::settings::USE_CENTS, "true").unwrap();
+    let ann = member(&journal, "Ann");
+    issue(&journal, ann, 1000.20, 2, "2026-01-01", Some(0.10)).unwrap();
+    catch_up(&journal, ann, "L-001", Some("2026-02-01")).unwrap();
+    let feb = statement(&journal, ann, "2026-02-01", "2026-02-28");
+    let lines = &feb.loans[0].lines;
+    assert!(lines[0].brought_forward);
+    assert_eq!((lines[0].balance, lines[0].gross), (1000.20, Some(1100.22)));
+    assert_eq!((lines[1].debit, lines[1].interest), (50.01, 50.01));
+    assert_eq!((lines[2].credit, lines[2].balance, lines[2].gross), (550.11, 500.10, Some(550.11)));
+    assert_eq!((feb.net_outstanding, feb.gross_outstanding), (500.10, 550.11));
+
+    journal.settings().set(crate::db::settings::USE_CENTS, "false").unwrap();
+    let whole = statement(&journal, ann, "2026-02-01", "2026-02-28");
+    assert_eq!(whole.loans[0].lines[0].balance, 1001.0);
+    assert_eq!(whole.loans[0].lines[2].credit, 551.0);
+    assert_eq!(whole.net_outstanding, feb.net_outstanding);
+}
+
+#[test]
 fn savings_run_from_the_first_deposit_and_withdrawals_are_negative() {
     let journal = Journal::open_in_memory().unwrap();
     let ann = member(&journal, "Ann");
@@ -195,4 +217,19 @@ fn a_statement_from_the_first_entry_carries_nothing_in() {
     let s = statement(&journal, ann, "2026-01-01", "2026-06-30");
     assert!(s.loans.iter().flat_map(|l| &l.lines).all(|l| !l.brought_forward));
     assert!(s.savings.iter().all(|l| !l.brought_forward));
+}
+
+#[test]
+fn financial_years_include_savings_only_history_and_quiet_years() {
+    let journal = Journal::open_in_memory().unwrap();
+    let date = |s| dates::parse(s).unwrap();
+    let years = |s| financial_year_starts(&journal, date(s)).unwrap();
+    assert_eq!(years("2026-10-31"), [date("2025-11-01")]);
+    let ann = member(&journal, "Ann");
+    funds::deposit(&journal, Fund::Savings, ann, 100.0, "2024-10-31", "").unwrap();
+    assert_eq!(years("2026-11-01"), ["2026-11-01", "2025-11-01", "2024-11-01", "2023-11-01"].map(date));
+    journal.settings().set("fy_start_month", "January").unwrap();
+    assert_eq!(years("2026-11-01"), ["2026-01-01", "2025-01-01", "2024-01-01"].map(date));
+    issue(&journal, ann, 12000.0, 12, "2023-11-01", Some(0.0)).unwrap();
+    assert_eq!(years("2026-11-01").last(), Some(&date("2023-01-01")));
 }

@@ -25,7 +25,7 @@ use crate::Journal;
 use crate::dates;
 use crate::db::model::{Fund, FundRow, WITHDRAWAL};
 use crate::error::{Error, Result};
-use crate::money::{round2, shillings};
+use crate::money::{figure, round2};
 use crate::policy::{self, Operation};
 
 pub mod suspensions;
@@ -159,9 +159,9 @@ pub(crate) fn guard_overdraw(journal: &Journal, fund: Fund, member_id: i64, befo
     Err(Error::NotAllowed(vec![format!(
         "That would overdraw {name}'s {}: the withdrawal of {} on {} is more than the {} there was then.",
         fund.label().to_lowercase(),
-        shillings(found.amount),
+        figure(found.amount),
         found.date,
-        shillings(found.available)
+        figure(found.available)
     )]))
 }
 

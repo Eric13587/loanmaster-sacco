@@ -43,7 +43,7 @@ pub fn show(ui: &mut egui::Ui, remembered: &Remembered, actions: &mut Vec<Action
                     );
                     ui.add_space(18.0);
                     let wide = egui::vec2(300.0, 40.0);
-                    let open = egui::Button::new(RichText::new("Open Existing Journal").strong().color(egui::Color32::WHITE))
+                    let open = egui::Button::new(RichText::new("Open Existing Journal").strong().color(theme::text_on(p.accent)))
                         .fill(p.accent)
                         .stroke(egui::Stroke::NONE)
                         .min_size(wide);
@@ -56,7 +56,7 @@ pub fn show(ui: &mut egui::Ui, remembered: &Remembered, actions: &mut Vec<Action
                     if ui.add(egui::Button::new("Create New Journal").min_size(wide)).clicked()
                         && let Some(path) = new_journal()
                     {
-                        actions.push(Action::OpenJournal(path));
+                        actions.push(Action::CreateJournal(path));
                     }
                     if !remembered.recent.is_empty() {
                         ui.add_space(18.0);

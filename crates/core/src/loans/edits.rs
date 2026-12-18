@@ -12,13 +12,13 @@ use rusqlite::params;
 use super::deletions;
 use super::guards::{keep_sound, soundness};
 use super::projection::{clear_split, project_loan, project_member};
-use super::service::{loan_rate, recalculate_default_deduction, require_loan, unearned_from_ledger};
+use super::service::{loan_rate, monthly_charge, priced, recalculate_default_deduction, require_loan, unearned_from_ledger};
 use crate::Journal;
 use crate::dates;
 use crate::db::loans::LoanState;
 use crate::db::model::{LedgerRow, event};
 use crate::error::{Error, Result};
-use crate::money::{round2, shillings};
+use crate::money::{MoneyMode, figure, round2};
 
 fn loan_rows(journal: &Journal, row: &LedgerRow) -> Result<Vec<LedgerRow>> {
     journal.ledger().for_loan(row.individual_id, &row.loan_ref)
@@ -158,7 +158,7 @@ pub fn edit_entry(
     if dates::parse(date).is_none() {
         return Err(Error::invalid(format!("{date} is not a date (use YYYY-MM-DD).")));
     }
-    if added < 0.0 || deducted < 0.0 {
+    if !added.is_finite() || !deducted.is_finite() || added < 0.0 || deducted < 0.0 {
         return Err(Error::invalid("Amounts cannot be negative; the entry's type carries the direction."));
     }
     journal.transaction(|| {
@@ -169,6 +169,10 @@ pub fn edit_entry(
             return Err(Error::NotAllowed(vec![why]));
         }
         let before = soundness(journal, member_id, &row.loan_ref)?;
+        // A notes-only edit must not round a historic entry.
+        let mode = journal.settings().money_mode();
+        let added = if added == row.added { added } else { priced(added, mode) };
+        let deducted = if deducted == row.deducted { deducted } else { priced(deducted, mode) };
         if row.event_type == event::INTEREST && (added - row.added).abs() > 0.005 {
             // What this month charges more, the months to come charge less:
             // the loan's total interest stays what it was written for.
@@ -184,14 +188,15 @@ pub fn edit_entry(
             if more > loan.unearned_interest + 0.005 {
                 return Err(Error::NotAllowed(vec![format!(
                     "That charges {} more interest, but {} has only {} left to charge.",
-                    shillings(more),
+                    figure(more),
                     row.loan_ref,
-                    shillings(loan.unearned_interest)
+                    figure(loan.unearned_interest)
                 )]));
             }
             journal.loans().adjust_unearned(loan.id, -more)?;
         }
-        journal.ledger().update_core(row_id, date, added, deducted, notes, None, mark_edited, None)?;
+        let interest = (row.event_type == event::INTEREST && row.added != added).then_some(added);
+        journal.ledger().update_core(row_id, date, added, deducted, notes, None, mark_edited, interest)?;
         clear_split(journal, row_id)?;
         if !row.loan_ref.is_empty() {
             project_loan(journal, member_id, &row.loan_ref)?;
@@ -209,7 +214,8 @@ pub fn edit_entry(
 /// from what is left, and the month's and later interest charges move to the
 /// new monthly rate.
 pub fn change_repayment(journal: &Journal, member_id: i64, row_id: i64, amount: f64, notes: &str) -> Result<()> {
-    if amount <= 0.0 {
+    let amount = priced(amount, journal.settings().money_mode());
+    if !amount.is_finite() || amount <= 0.0 {
         return Err(Error::invalid(
             "Setting a repayment to zero is not supported. If no deduction happened that month, move \
              the entry's date to the month it actually happened.",
@@ -228,7 +234,7 @@ fn split_against_previous(journal: &Journal, row: &LedgerRow, amount: f64) -> Re
     let at = rows.iter().position(|r| r.id == row.id).unwrap_or(0);
     let interest_before = if at > 0 { rows[at - 1].interest_balance } else { 0.0 };
     let interest = if interest_before > 0.0 { amount.min(interest_before) } else { 0.0 };
-    Ok((amount - interest, interest))
+    Ok((priced(amount - interest, journal.settings().money_mode()), interest))
 }
 
 fn change_repayment_inner(
@@ -262,14 +268,21 @@ fn change_repayment_inner(
     )?;
     // What is left to charge, counting this month's and later charges as not
     // yet charged — they are about to be re-priced.
-    let pot = loan.unearned_interest + future_sum;
-    let months = ((total_future + amount) / amount).ceil().max(1.0);
-    let mut monthly = if pot > 0.0 { (pot / months).ceil() } else { 0.0 };
+    let mode = journal.settings().money_mode();
+    let pot = priced(loan.unearned_interest + future_sum, mode);
+    let months = match mode {
+        MoneyMode::WholeShillings => (total_future + amount) / amount,
+        MoneyMode::Cents => ((total_future + amount) * 100.0).round() / (amount * 100.0).round(),
+    }.ceil().max(1.0);
+    let mut monthly = if pot > 0.0 { monthly_charge(pot, months, mode) } else { 0.0 };
     // The charges already recorded from this month on take the new rate, but
     // together never more than the loan has left to charge: re-pricing moves
     // interest between months, it does not add any.
-    if future_count > 0 && monthly * future_count as f64 > pot {
-        monthly = (pot / future_count as f64).floor();
+    if future_count > 0 && priced(monthly * future_count as f64, mode) > pot {
+        monthly = match mode {
+            MoneyMode::WholeShillings => (pot / future_count as f64).floor(),
+            MoneyMode::Cents => ((pot * 100.0).round() / future_count as f64).floor() / 100.0,
+        };
     }
     let remaining = round2((pot - monthly * future_count as f64).max(0.0));
     journal.loans().set_details(
@@ -284,7 +297,7 @@ fn change_repayment_inner(
         None,
     )?;
     journal.conn().execute(
-        "UPDATE ledger SET added=?, is_edited=1 WHERE individual_id=? AND loan_id=? \
+        "UPDATE ledger SET added=?1, interest_amount=?1, is_edited=1 WHERE individual_id=? AND loan_id=? \
          AND event_type='Interest Earned' AND date >= ?",
         params![monthly, member_id, row.loan_ref, row.date],
     )?;
@@ -306,7 +319,9 @@ pub fn edit_top_up(
     duration_months: i64,
     notes: &str,
 ) -> Result<()> {
-    if amount <= 0.0 || duration_months < 1 {
+    let mode = journal.settings().money_mode();
+    let amount = priced(amount, mode);
+    if !amount.is_finite() || amount <= 0.0 || duration_months < 1 {
         return Err(Error::invalid("A top-up needs an amount and a duration of at least one month."));
     }
     if dates::parse(date).is_none() {
@@ -327,7 +342,13 @@ pub fn edit_top_up(
         let rate = loan_rate(journal, &loan);
         let changed = (row.added - amount).abs() > 0.001;
         journal.ledger().update_core(row_id, date, amount, 0.0, notes, None, changed, None)?;
-        journal.loans().adjust_unearned(loan.id, (amount - row.added) * rate)?;
+        // The interest difference is between two rounded advances. Rounding
+        // the difference itself can leave the loan one cent out.
+        let adjustment = match mode {
+            MoneyMode::WholeShillings => (amount - row.added) * rate,
+            MoneyMode::Cents => round2(round2(amount * rate) - round2(row.added * rate)),
+        };
+        journal.loans().adjust_unearned(loan.id, adjustment)?;
 
         let rows = journal.ledger().for_loan(member_id, &row.loan_ref)?;
         let at = rows.iter().position(|r| r.id == row_id).unwrap_or(0);
@@ -339,10 +360,16 @@ pub fn edit_top_up(
         let unearned_now = journal.loans().get(loan.id)?.map(|l| l.unearned_interest).unwrap_or(0.0);
         let unearned_at_top_up = unearned_now + charged_since;
         let months = duration_months as f64;
-        let installment = ((principal_before + amount + unearned_at_top_up + interest_before) / months).ceil();
-        let monthly = (unearned_at_top_up / months).ceil();
-        journal.loans().set_installment(loan.id, installment, monthly)?;
-        journal.loans().set_terms(loan.id, duration_months, None)?;
+        let installment = monthly_charge(principal_before + amount + unearned_at_top_up + interest_before, months, mode);
+        let monthly = monthly_charge(unearned_at_top_up, months, mode);
+        // Keep the printed top-up row and the loan's cached terms in sync.
+        // The total is the original obligation at re-term, before subsequent payments.
+        let revised_total = priced(loan.total_amount + (amount - row.added) + adjustment, mode);
+        journal.loans().set_revised_terms(loan.id, revised_total, installment, monthly, duration_months)?;
+        journal.conn().execute(
+            "UPDATE ledger SET installment_amount=?, interest_amount=? WHERE id=?",
+            params![installment, monthly, row_id],
+        )?;
         project_member(journal, member_id)?;
         keep_sound(journal, member_id, &row.loan_ref, &sound)?;
         recalculate_default_deduction(journal, member_id)

@@ -3,6 +3,29 @@ use crate::app::{Action, Notice};
 use eframe::egui;
 use loanmaster_core::{Error, Journal, Result, office};
 
+fn ksh(cents: i64) -> String {
+    let sign = if cents < 0 { "-" } else { "" };
+    let amount = cents.unsigned_abs();
+    let mut whole = (amount / 100).to_string();
+    let mut boundary = whole.len();
+    while boundary > 3 {
+        boundary -= 3;
+        whole.insert(boundary, ',');
+    }
+    format!("KSh {sign}{whole}.{:02}", amount % 100)
+}
+
+fn allocation_differences(payroll: Option<[i64; 4]>, posted: [i64; 4]) -> String {
+    let Some(payroll) = payroll else { return String::new() };
+    let mut differences = Vec::new();
+    for (i, fund) in ["Loan", "Savings", "Christmas", "Benevolent"].iter().enumerate() {
+        if payroll[i] != posted[i] {
+            differences.push(format!("{fund} — payroll {}, posted {}", ksh(payroll[i]), ksh(posted[i])));
+        }
+    }
+    differences.join("\n")
+}
+
 pub struct Payroll {
     user: String,
     month: String,
@@ -91,11 +114,24 @@ impl Payroll {
             if !self.preview.is_empty(){
                 egui::ScrollArea::vertical().max_height(175.0).show(ui,|ui|{
                     egui::Grid::new("payroll_comparison").striped(true).show(ui,|ui|{
-                        for h in ["PF","Expected","Deducted","Posted"]{ui.strong(h);} ui.end_row();
-                        for l in &self.preview{ui.label(&l.pf);for value in [l.expected,l.payroll,l.posted]{ui.label(format!("{}.{:02}",value/100,value%100));}
-                            if let Some(payroll)=l.payroll_by_fund && payroll!=l.posted_by_fund{
-                                ui.label(format!("Allocation differs (loan, savings, Christmas, benevolent), in cents: payroll {payroll:?}, posted {:?}",l.posted_by_fund));
-                            }ui.end_row();}
+                        for h in ["PF", "Expected", "Deducted", "Posted"] {
+                            ui.strong(h);
+                        }
+                        if self.preview.iter().any(|line| line.payroll_by_fund.is_some()) {
+                            ui.strong("Allocation differences");
+                        }
+                        ui.end_row();
+                        for line in &self.preview {
+                            ui.label(&line.pf);
+                            for value in [line.expected, line.payroll, line.posted] {
+                                ui.label(ksh(value));
+                            }
+                            let differences = allocation_differences(line.payroll_by_fund, line.posted_by_fund);
+                            if !differences.is_empty() {
+                                ui.label(differences);
+                            }
+                            ui.end_row();
+                        }
                     });
                 });
             }
@@ -126,5 +162,29 @@ impl Payroll {
             ui.label(&self.message);
         });
         open
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn payroll_amounts_keep_the_sign_and_every_cent() {
+        assert_eq!(ksh(0), "KSh 0.00");
+        assert_eq!(ksh(123_456_789), "KSh 1,234,567.89");
+        assert_eq!(ksh(-5), "KSh -0.05");
+        assert_eq!(ksh(i64::MIN), "KSh -92,233,720,368,547,758.08");
+    }
+
+    #[test]
+    fn only_differing_allocations_are_shown_even_when_totals_match() {
+        let posted = [150_000, 100_000, 50_000, 0];
+        assert_eq!(allocation_differences(None, posted), "");
+        assert_eq!(allocation_differences(Some(posted), posted), "");
+        assert_eq!(
+            allocation_differences(Some([150_000, 99_995, 50_000, 5]), posted),
+            "Savings — payroll KSh 999.95, posted KSh 1,000.00\nBenevolent — payroll KSh 0.05, posted KSh 0.00"
+        );
     }
 }

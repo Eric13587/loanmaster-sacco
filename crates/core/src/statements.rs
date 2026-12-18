@@ -15,7 +15,7 @@ use crate::db::model::{Fund, LedgerRow, Suspension, event};
 use crate::error::{Error, Result};
 use crate::funds::suspensions::{self as savings_suspensions, Window};
 use crate::loans::service::loan_rate;
-use crate::money::{ceil, round2, total};
+use crate::money::{round2, total};
 use crate::notes;
 
 /// The loan columns a statement can show, in their default order.
@@ -154,6 +154,21 @@ pub fn pdf_file_name(name: &str, today: NaiveDate) -> String {
 /// `Statement_Ann_2026-01-01_to_2026-03-31.xlsx`, as 1.x named them.
 pub fn excel_file_name(name: &str, from: &str, to: &str) -> String {
     format!("Statement_{}_{from}_to_{to}.xlsx", safe_file_name(name))
+}
+
+/// Newest first. A savings-only journal can go back further than the loan
+/// ledger, and a quiet year can still have balances to bring forward.
+pub fn financial_year_starts(journal: &Journal, today: NaiveDate) -> Result<Vec<NaiveDate>> {
+    let earliest: Option<String> = journal.conn().query_row(
+        "SELECT MIN(first_date) FROM (SELECT MIN(date) AS first_date FROM ledger
+         UNION ALL SELECT MIN(date) FROM savings)",
+        [],
+        |row| row.get(0),
+    )?;
+    let first = earliest.as_deref().and_then(dates::parse).unwrap_or(today).min(today);
+    let current = crate::reports::fy_start(journal, today);
+    let oldest = crate::reports::fy_start(journal, first);
+    Ok((0..=current.year() - oldest.year()).map(|n| dates::add_months(current, -12 * n)).collect())
 }
 
 /// A period widened to whole months: the 1st of the first month to the last
@@ -303,6 +318,7 @@ pub fn prepare(journal: &Journal, member_id: i64, from: &str, to: &str, config: 
     }
     let (from, to) = (dates::format(start), dates::format(end));
     let default_rate = journal.settings().default_interest_rate();
+    let mode = journal.settings().money_mode();
     let suspensions = journal.loans().suspensions_for_member(member_id)?;
     let savings_now = journal.funds().balance(Fund::Savings, member_id)?;
     let active = !journal.loans().active_for_member(member_id)?.is_empty() || savings_now != 0.0;
@@ -347,12 +363,12 @@ pub fn prepare(journal: &Journal, member_id: i64, from: &str, to: &str, config: 
                 lines.push(LoanLine {
                     date: row.date.clone(),
                     event_type: notes::loan_entry(&row.event_type).to_string(),
-                    debit: ceil(row.added),
-                    interest: ceil(row.interest_amount),
-                    credit: ceil(row.deducted),
-                    balance: ceil(row.balance),
-                    gross: shows_gross.then(|| ceil(gross)),
-                    notes: notes::loan_note(&row.notes),
+                    debit: mode.report(row.added),
+                    interest: mode.report(row.interest_amount),
+                    credit: mode.report(row.deducted),
+                    balance: mode.report(row.balance),
+                    gross: shows_gross.then(|| mode.report(gross)),
+                    notes: notes::loan_note_mode(&row.notes, mode),
                     annotation: None,
                     brought_forward: false,
                 });
@@ -372,8 +388,8 @@ pub fn prepare(journal: &Journal, member_id: i64, from: &str, to: &str, config: 
                         debit: 0.0,
                         interest: 0.0,
                         credit: 0.0,
-                        balance: ceil(balance),
-                        gross: Some(ceil(gross)),
+                        balance: mode.report(balance),
+                        gross: Some(mode.report(gross)),
                         notes: String::new(),
                         annotation: None,
                         brought_forward: true,

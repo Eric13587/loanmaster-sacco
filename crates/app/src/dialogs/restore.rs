@@ -17,7 +17,7 @@ use super::files;
 use crate::app::{Action, Notice};
 use crate::theme;
 use crate::widgets;
-use crate::workspace::Screen;
+use crate::workspace::{Screen, Workspace};
 
 struct Candidate {
     path: PathBuf,
@@ -55,6 +55,13 @@ fn count(info: &BackupInfo, table: &str) -> i64 {
 }
 
 impl Restore {
+    pub fn blocked(ws: &Workspace) -> Option<Notice> {
+        ws.unsaved().map(|detail| Notice::info(
+            "Restore From Backup",
+            format!("The Ledger Grid has unsaved changes ({detail}). Save or discard them before restoring."),
+        ))
+    }
+
     fn load(&mut self, journal: &Journal) {
         self.candidates = Some(
             journal
@@ -201,7 +208,7 @@ impl Restore {
             ui.label(
                 RichText::new(
                     "Everything recorded since this backup was taken will be removed from the journal. A copy of the current state \
-                     is saved first, so this can be undone.",
+                     is saved first, so this can be undone. Restoring closes all open dialogs.",
                 )
                 .color(p.muted),
             );
@@ -217,15 +224,21 @@ impl Restore {
         if go {
             let path = path.clone();
             self.confirming = None;
-            // Reloaded once restored: the safety copy is a new backup.
-            self.candidates = None;
             actions.push(Action::run(move |ws, actions| {
+                // The grid can change while the backup picker is open.
+                if let Some(notice) = Self::blocked(ws) {
+                    actions.push(Action::Notice(notice));
+                    return;
+                }
                 let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
                 match ws.journal.restore_from(&path) {
                     Ok(safety) => {
-                        // Nothing on screen, and nothing to undo, describes the
-                        // journal any more.
+                        // Member IDs and cached data may refer to different
+                        // records in the restored journal.
                         ws.undo = Default::default();
+                        ws.dialogs.clear();
+                        ws.dashboard = Default::default();
+                        ws.last_date = ws.journal.today();
                         ws.screen = Screen::Dashboard;
                         let safety = safety.map(|s| s.display().to_string()).unwrap_or_else(|| "(not needed)".into());
                         actions.push(Action::Changed);

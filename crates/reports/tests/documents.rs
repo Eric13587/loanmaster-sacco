@@ -43,6 +43,34 @@ fn csv_quotes_what_needs_it_and_writes_whole_numbers_plainly() {
 }
 
 #[test]
+fn background_exports_keep_the_journals_precision_at_the_time_of_request() {
+    let (journal, id) = journal_with("Ann");
+    journal.settings().set(loanmaster_core::db::settings::USE_CENTS, "true").unwrap();
+    funds::deposit(&journal, Fund::Savings, id, 1234.50, "2026-04-01", "").unwrap();
+    let branding = Branding::of(&journal);
+    let table = reports::savings_quarter(&journal, "2026-02-01", None, &mut |_, _, _| true).unwrap();
+    let config = StatementConfig::default();
+    let statement = prepare(&journal, id, "2026-01-01", "2026-06-30", &config).unwrap();
+    journal.settings().set(loanmaster_core::db::settings::USE_CENTS, "false").unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let csv_path = dir.path().join("report.csv");
+    write_table(&table, &branding, &csv_path).unwrap();
+    let csv = std::fs::read_to_string(csv_path).unwrap();
+    assert!(csv.contains("Ann,0.00,2000.00,0.00,1234.50,3234.50,500.00,2734.50\n"), "{csv}");
+    assert!(csv.ends_with("TOTAL,0.00,2000.00,0.00,1234.50,3234.50,500.00,2734.50\n"));
+    let counts = Table {
+        columns: vec!["PF No".into(), "Days".into(), "Balance".into()],
+        rows: vec![vec![Value::text("007"), Value::Count(12), Value::Number(1000.5)]],
+        ..Table::default()
+    };
+    assert_eq!(csv::render_with_mode(&counts, branding.money_mode), "PF No,Days,Balance\n007,12,1000.50\n");
+    write_table(&counts, &branding, &dir.path().join("report.xlsx")).unwrap();
+    assert!(pdf::table(&counts, &branding).unwrap().starts_with(b"%PDF-"));
+    write_statement_xlsx(&statement, &config, &branding, &dir.path().join("statement.xlsx")).unwrap();
+    assert!(pdf::statement(&statement, &config, &branding).unwrap().starts_with(b"%PDF-"));
+}
+
+#[test]
 fn every_report_format_is_written() {
     let (journal, _) = journal_with("Ann");
     let dir = tempfile::tempdir().unwrap();
